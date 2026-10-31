@@ -11,6 +11,8 @@ Cria uma cópia de um save do Football Manager 27 com os atributos dos jogadores
 3. Se os atributos estiverem escondidos, carrega em **Mostrar atributos**.
 4. No FM27, carrega o save novo, que termina em `(atributos visiveis)`.
 
+Para editar com o jogo aberto, fecha o FM27, abre-o pelo botão **Abrir FM27 com editor** e carrega a carreira. Depois, usa **Editar** na ficha do jogador. As alterações só ficam no save quando gravares no jogo. Usa apenas em carreira individual.
+
 Para consultar um jogador, escreve o nome, o clube ou o país na pesquisa. Em **Filtros** podes escolher posições, juntar condições sobre atributos e ordenar por qualquer valor. A app mostra o que está gravado no save e não altera nada.
 
 Os atributos ocultos, como a consistência, continuam escondidos.

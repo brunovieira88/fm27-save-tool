@@ -4,12 +4,13 @@ use crate::scan::{self, MAX_RESULTS, MAX_WRITE_LEN};
 
 /// Handles one line and returns the reply:
 /// `PING`, `FIND <hex> <tolerance>`, `READ <address> <len>`,
-/// `WRITE <address> <expected hex> <new hex>`.
+/// `NEAR <marker hex> <hex> <tolerance>`, `WRITE <address> <expected hex> <new hex>`.
 pub fn handle(memory: &impl Memory, line: &str) -> String {
     let parts: Vec<&str> = line.split_whitespace().collect();
     let reply = match parts.as_slice() {
         ["PING"] => Some(format!("OK {}", std::process::id())),
         ["FIND", pattern, tolerance] => find(memory, pattern, tolerance),
+        ["NEAR", marker, pattern, tolerance] => near(memory, marker, pattern, tolerance),
         ["READ", address, len] => read(memory, address, len),
         ["WRITE", address, expected, new] => write(memory, address, expected, new),
         _ => None,
@@ -24,6 +25,18 @@ fn find(memory: &impl Memory, pattern: &str, tolerance: &str) -> Option<String> 
     pattern.fill(0);
     let shown: Vec<String> = found.iter().take(MAX_RESULTS).map(|a| format!("{a:x}")).collect();
     Some(format!("FOUND {} {}", found.len(), shown.join(" ")).trim_end().to_string())
+}
+
+fn near(memory: &impl Memory, marker: &str, pattern: &str, tolerance: &str) -> Option<String> {
+    let mut marker = hex::decode(marker)?;
+    let mut pattern = hex::decode(pattern)?;
+    let tolerance = tolerance.parse().ok()?;
+    let found = scan::find_after_marker(memory, &marker, &pattern, tolerance);
+    marker.fill(0);
+    pattern.fill(0);
+    let shown: Vec<String> =
+        found.iter().take(MAX_RESULTS).map(|(a, d)| format!("{a:x}:{d}")).collect();
+    Some(format!("NEAR {} {}", found.len(), shown.join(" ")).trim_end().to_string())
 }
 
 fn parse_address(text: &str) -> Option<u64> {

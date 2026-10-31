@@ -793,6 +793,7 @@ name = "fm27-save-tool"
 version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
+ "fm_live",
  "fm_save",
  "serde",
  "sysinfo",

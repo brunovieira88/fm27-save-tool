@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod live;
 mod nations;
 
 use std::cmp::Ordering;
@@ -10,14 +11,17 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 use fm_save::{
-    analyze, create_visible_copy, plays_any, read_players, stat_value, Condition, GameDate,
-    MaskState, Player, SaveError, STAT_CURRENT_ABILITY, STAT_WAGE,
+    analyze, create_visible_copy, plays_any, read_players, stat_value, AbilityModel, Condition,
+    GameDate, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
+    STAT_WAGE,
 };
+use live::{LiveEdit, LiveError, LivePlayer, LiveSession};
 use nations::nation_name;
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::async_runtime::spawn_blocking;
-use tauri::{AppHandle, State};
+use tauri::path::BaseDirectory;
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
@@ -40,6 +44,12 @@ struct ApiError {
 
 impl From<SaveError> for ApiError {
     fn from(error: SaveError) -> Self {
+        Self { code: error.code().into() }
+    }
+}
+
+impl From<LiveError> for ApiError {
+    fn from(error: LiveError) -> Self {
         Self { code: error.code().into() }
     }
 }
@@ -259,6 +269,7 @@ struct LoadedPlayers {
     modified: u64,
     /// Sorted by current ability.
     players: Vec<PlayerEntry>,
+    model: AbilityModel,
     clubs: Vec<String>,
     club_keys: HashSet<String>,
 }
@@ -306,6 +317,7 @@ fn load_from_save(path: String) -> Result<LoadedPlayers, SaveError> {
 }
 
 fn prepare(path: String, modified: u64, players: Vec<Player>) -> LoadedPlayers {
+    let model = AbilityModel::fit(&players);
     let clubs: BTreeSet<String> = players.iter().filter_map(|p| p.club.clone()).collect();
     let club_keys = clubs.iter().map(|club| fold(club)).collect();
     let mut players: Vec<PlayerEntry> = players
@@ -317,7 +329,7 @@ fn prepare(path: String, modified: u64, players: Vec<Player>) -> LoadedPlayers {
         })
         .collect();
     players.sort_by_key(|entry| std::cmp::Reverse(entry.player.current_ability));
-    LoadedPlayers { path, modified, players, clubs: clubs.into_iter().collect(), club_keys }
+    LoadedPlayers { path, modified, players, model, clubs: clubs.into_iter().collect(), club_keys }
 }
 
 #[derive(Debug, Deserialize)]
@@ -434,6 +446,107 @@ async fn search_players(
         .map_err(|_| internal_error())
 }
 
+const LEARNING_PLAYERS: usize = 8;
+
+fn player_block(positions: &[u8], attributes: &[u8]) -> Vec<u8> {
+    [positions, attributes].concat()
+}
+
+/// Spread out players to find the game's marker if the chosen one has changed.
+fn learning_blocks(store: &PlayerStore) -> Vec<Vec<u8>> {
+    let Some(loaded) = store.current() else {
+        return Vec::new();
+    };
+    let step = (loaded.players.len() / LEARNING_PLAYERS).max(1);
+    loaded
+        .players
+        .iter()
+        .step_by(step)
+        .map(|entry| player_block(&entry.player.positions, &entry.player.attributes))
+        .collect()
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveStatus {
+    connected: bool,
+    game_running: bool,
+}
+
+#[tauri::command]
+async fn live_status() -> Result<LiveStatus, ApiError> {
+    spawn_blocking(|| LiveStatus { connected: live::is_connected(), game_running: game_is_running() })
+        .await
+        .map_err(|_| internal_error())
+}
+
+#[tauri::command]
+async fn live_start(app: AppHandle) -> Result<(), ApiError> {
+    let module = app
+        .path()
+        .resolve("libfm_live.dylib", BaseDirectory::Resource)
+        .map_err(|_| internal_error())?;
+    spawn_blocking(move || {
+        if game_is_running() {
+            return Err(LiveError::GameOpen.into());
+        }
+        live::start_game(&module).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_locate(
+    positions: Vec<u8>,
+    attributes: Vec<u8>,
+    store: State<'_, PlayerStore>,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<LivePlayer, ApiError> {
+    let block = player_block(&positions, &attributes);
+    let candidates = learning_blocks(&store);
+    let session = Arc::clone(&session);
+    spawn_blocking(move || live::locate(&session, &block, &candidates).map_err(ApiError::from))
+        .await
+        .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_apply(edit: LiveEdit, session: State<'_, Arc<LiveSession>>) -> Result<(), ApiError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || live::apply(&session, &edit).map_err(ApiError::from))
+        .await
+        .map_err(|_| internal_error())?
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AbilityRequest {
+    base_ability: u16,
+    base_positions: Vec<u8>,
+    base_attributes: Vec<u8>,
+    positions: Vec<u8>,
+    attributes: Vec<u8>,
+}
+
+/// Starts from the player's real ability and adds the effect of the edit,
+/// because the estimate alone understates the very best players.
+fn recommended_ability(model: &AbilityModel, request: &AbilityRequest) -> Option<u16> {
+    let base_positions: [u8; POSITION_COUNT] = request.base_positions.as_slice().try_into().ok()?;
+    let base_attributes: [u8; ATTRIBUTE_COUNT] = request.base_attributes.as_slice().try_into().ok()?;
+    let positions: [u8; POSITION_COUNT] = request.positions.as_slice().try_into().ok()?;
+    let attributes: [u8; ATTRIBUTE_COUNT] = request.attributes.as_slice().try_into().ok()?;
+    let before = i32::from(model.estimate(&base_positions, &base_attributes)?);
+    let after = i32::from(model.estimate(&positions, &attributes)?);
+    let value = i32::from(request.base_ability) + after - before;
+    Some(value.clamp(1, 200) as u16)
+}
+
+#[tauri::command]
+fn recommend_ability(request: AbilityRequest, store: State<'_, PlayerStore>) -> Option<u16> {
+    recommended_ability(&store.current()?.model, &request)
+}
+
 #[tauri::command]
 fn list_clubs(store: State<'_, PlayerStore>) -> Vec<String> {
     store.current().map_or_else(Vec::new, |loaded| loaded.clubs.clone())
@@ -477,6 +590,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(PlayerStore::default())
+        .manage(Arc::new(LiveSession::default()))
         .invoke_handler(tauri::generate_handler![
             list_saves,
             game_running,
@@ -484,7 +598,12 @@ fn main() {
             create_visible,
             load_players,
             search_players,
-            list_clubs
+            list_clubs,
+            live_status,
+            live_start,
+            live_locate,
+            live_apply,
+            recommend_ability
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");

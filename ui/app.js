@@ -3,6 +3,18 @@ const TEXT = {
     search: "Pesquisar jogadores",
     filters: "Filtros",
     club: "Clube",
+    liveStart: "Abrir FM27 com editor",
+    liveWaiting: "A abrir o FM27…",
+    liveOn: "Editor ligado",
+    edit: "Editar",
+    apply: "Aplicar no jogo",
+    applying: "A aplicar…",
+    applied: "Alterações aplicadas no jogo.",
+    cancel: "Cancelar",
+    locating: "A procurar o jogador no jogo…",
+    recommended: (value) => `Recomendada: ${value}`,
+    useRecommended: "Usar",
+    positionsGroup: "Posições",
     more: "Carregar mais",
     addCondition: "Adicionar atributo",
     sortBy: "Ordenar por",
@@ -41,6 +53,12 @@ const TEXT = {
     attributes: { 0: "Cruzamentos", 1: "Finta", 2: "Finalização", 3: "Cabeceamento", 4: "Remates de Longe", 5: "Marcação", 6: "Sem Bola", 7: "Passe", 8: "Penáltis", 9: "Desarme", 10: "Visão de Jogo", 11: "Jogo de Mãos", 12: "Alcance Aéreo", 13: "Comando de Área", 14: "Comunicação", 15: "Pontapé", 16: "Lançamentos", 17: "Antecipação", 18: "Decisões", 19: "Um Para Um", 20: "Posicionamento", 21: "Reflexos", 22: "Primeiro Toque", 23: "Técnica", 24: "Esquerdo", 25: "Direito", 26: "Imprevisibilidade", 27: "Cantos", 28: "Trabalho de Equipa", 29: "Índice de Trabalho", 30: "Lançamentos Longos", 31: "Excentricidade", 32: "Saídas (estimado)", 33: "Socar (estimado)", 34: "Aceleração", 35: "Livres", 36: "Força", 37: "Resistência", 38: "Velocidade", 39: "Impulsão", 40: "Liderança", 41: "Jogo Sujo", 42: "Equilíbrio", 43: "Bravura", 44: "Consistência", 45: "Agressividade", 46: "Agilidade", 47: "Jogos Importantes", 48: "Propensão a Lesões", 49: "Versatilidade", 50: "Aptidão Física", 51: "Determinação", 52: "Compostura", 53: "Concentração" },
     personality: ["Adaptabilidade", "Ambição", "Lealdade", "Pressão", "Profissionalismo", "Desportivismo", "Temperamento", "Controvérsia"],
     errors: {
+      live_not_connected: "O editor não está ligado. Abre o FM27 pelo botão.",
+      live_not_found: "Jogador não encontrado no jogo. Confirma se a carreira está carregada.",
+      live_ambiguous: "Há mais do que um jogador parecido. Nada foi alterado.",
+      live_changed: "Os valores mudaram no jogo. Nada foi alterado. Tenta outra vez.",
+      live_game_open: "Fecha o FM27 para o abrir com o editor.",
+      live_not_installed: "Não foi possível encontrar o FM27 ou o módulo do editor.",
       not_a_save: "Este ficheiro não é um save do FM27.",
       unknown_format: "Formato de save desconhecido.",
       corrupted: "Save danificado. Grava de novo no jogo.",
@@ -53,6 +71,18 @@ const TEXT = {
     search: "Search players",
     filters: "Filters",
     club: "Club",
+    liveStart: "Open FM27 with editor",
+    liveWaiting: "Opening FM27…",
+    liveOn: "Editor connected",
+    edit: "Edit",
+    apply: "Apply in game",
+    applying: "Applying…",
+    applied: "Changes applied in the game.",
+    cancel: "Cancel",
+    locating: "Finding the player in the game…",
+    recommended: (value) => `Recommended: ${value}`,
+    useRecommended: "Use",
+    positionsGroup: "Positions",
     more: "Load more",
     addCondition: "Add attribute",
     sortBy: "Sort by",
@@ -91,6 +121,12 @@ const TEXT = {
     attributes: { 0: "Crossing", 1: "Dribbling", 2: "Finishing", 3: "Heading", 4: "Long Shots", 5: "Marking", 6: "Off the Ball", 7: "Passing", 8: "Penalties", 9: "Tackling", 10: "Vision", 11: "Handling", 12: "Aerial Reach", 13: "Command of Area", 14: "Communication", 15: "Kicking", 16: "Throwing", 17: "Anticipation", 18: "Decisions", 19: "One on Ones", 20: "Positioning", 21: "Reflexes", 22: "First Touch", 23: "Technique", 24: "Left", 25: "Right", 26: "Flair", 27: "Corners", 28: "Teamwork", 29: "Work Rate", 30: "Long Throws", 31: "Eccentricity", 32: "Rushing Out (estimated)", 33: "Punching (estimated)", 34: "Acceleration", 35: "Free Kicks", 36: "Strength", 37: "Stamina", 38: "Pace", 39: "Jumping Reach", 40: "Leadership", 41: "Dirtiness", 42: "Balance", 43: "Bravery", 44: "Consistency", 45: "Aggression", 46: "Agility", 47: "Important Matches", 48: "Injury Proneness", 49: "Versatility", 50: "Natural Fitness", 51: "Determination", 52: "Composure", 53: "Concentration" },
     personality: ["Adaptability", "Ambition", "Loyalty", "Pressure", "Professionalism", "Sportsmanship", "Temperament", "Controversy"],
     errors: {
+      live_not_connected: "The editor is not connected. Open FM27 with the button.",
+      live_not_found: "Player not found in the game. Check that the career is loaded.",
+      live_ambiguous: "More than one similar player found. Nothing was changed.",
+      live_changed: "The values changed in the game. Nothing was changed. Try again.",
+      live_game_open: "Close FM27 to open it with the editor.",
+      live_not_installed: "FM27 or the editor module could not be found.",
       not_a_save: "This file is not an FM27 save.",
       unknown_format: "Unknown save format.",
       corrupted: "Damaged save. Save again in the game.",
@@ -123,6 +159,11 @@ const STAT_HEIGHT = 66;
 const STAT_WAGE = 67;
 const STAT_NAME = 68;
 const MAX_CLUB_SUGGESTIONS = 20;
+const LIVE_POLL_MS = 3000;
+const LIVE_POLL_ATTEMPTS = 60;
+const MIN_ABILITY = 1;
+const MAX_ABILITY = 200;
+const SWEEPER_INDEX = 1;
 const STAT_UNITS = { [STAT_VALUE]: 1000000, [STAT_WAGE]: 1000 };
 const CENTIMETRES_PER_METRE = 100;
 const SWEEPER_POSITION = 1;
@@ -147,6 +188,11 @@ let searchFrame = 0;
 let searchTurn = 0;
 let shownPlayers = 0;
 let clubs = [];
+let liveConnected = false;
+let currentPlayer = null;
+let editing = null;
+let recommendFrame = 0;
+let recommendTurn = 0;
 let positions = new Set();
 let conditions = [];
 let sortStat = STAT_CURRENT;
@@ -221,7 +267,20 @@ function playerFacts(player, positions) {
   return facts;
 }
 
+function playerTitle(player) {
+  const title = make("div", undefined, "title");
+  title.append(make("h1", player.name));
+  if (liveConnected) {
+    const edit = make("button", text.edit, "link");
+    edit.type = "button";
+    edit.addEventListener("click", () => openEditor(player).catch(fail));
+    title.append(edit);
+  }
+  return title;
+}
+
 function showPlayer(player) {
+  currentPlayer = player;
   const isGoalkeeper = player.positions[0] >= NATURAL_POSITION;
   const positions = text.positions.filter((_, i) => player.positions[i] >= NATURAL_POSITION).join(", ");
   const groups = make("div", undefined, "groups");
@@ -234,7 +293,7 @@ function showPlayer(player) {
     attributes(player, "feet")
   );
   el("detail").replaceChildren(
-    make("h1", player.name),
+    playerTitle(player),
     make("p", `${player.currentAbility} ${text.current}, ${player.potentialAbility} ${text.potential}`, "meta abilities"),
     make("p", valueText(player), "meta value"),
     playerFacts(player, positions),
@@ -245,7 +304,238 @@ function showPlayer(player) {
 function selectRow(row, player) {
   document.querySelector(".row[aria-current]")?.removeAttribute("aria-current");
   row.setAttribute("aria-current", "true");
+  editing = null;
   showPlayer(player);
+}
+
+function validNumber(value, min, max) {
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+
+function editInput(value, min, max, label, onChange) {
+  const input = make("input", undefined, "edit-input");
+  input.type = "number";
+  input.min = min;
+  input.max = max;
+  input.value = value;
+  input.setAttribute("aria-label", label);
+  input.addEventListener("input", () => {
+    const number = Number(input.value);
+    const valid = input.value !== "" && validNumber(number, min, max);
+    input.classList.toggle("invalid", !valid);
+    input.classList.toggle("changed", valid && number !== value);
+    onChange(valid ? number : null);
+    editChanged();
+  });
+  return input;
+}
+
+function editRow(label, input) {
+  const row = make("label", undefined, "edit-stat");
+  row.append(make("span", label), input);
+  return row;
+}
+
+function editGroup(title, rows) {
+  const section = make("section");
+  section.append(make("h2", title), ...rows);
+  return section;
+}
+
+function attributeRows(indexes) {
+  return [...indexes]
+    .map((i) => [text.attributes[i], i])
+    .sort((a, b) => a[0].localeCompare(b[0], lang))
+    .map(([label, i]) =>
+      editRow(label, editInput(Math.round(editing.live.attributes[i] / ATTRIBUTE_SCALE), 1, MAX_VALUE, label, (value) => {
+        editing.shown[i] = value;
+      }))
+    );
+}
+
+function positionRows() {
+  return text.positions
+    .map((label, i) => [label, i])
+    .filter(([, i]) => i !== SWEEPER_INDEX)
+    .map(([label, i]) =>
+      editRow(label, editInput(editing.live.positions[i], 1, MAX_VALUE, label, (value) => {
+        editing.positions[i] = value;
+      }))
+    );
+}
+
+function editedAttributes() {
+  return editing.shown.map((value, i) => {
+    const raw = editing.live.attributes[i];
+    return value === Math.round(raw / ATTRIBUTE_SCALE) ? raw : value * ATTRIBUTE_SCALE;
+  });
+}
+
+function editIsValid() {
+  const { shown, positions: ratings, current, potential } = editing;
+  return shown.every((value) => value !== null)
+    && ratings.every((value) => value !== null)
+    && current !== null
+    && potential !== null
+    && current <= potential;
+}
+
+async function updateRecommended() {
+  if (!editing || !editIsValid()) return;
+  const turn = ++recommendTurn;
+  const value = await invoke("recommend_ability", {
+    request: {
+      baseAbility: editing.player.currentAbility,
+      basePositions: editing.player.positions,
+      baseAttributes: editing.player.attributes,
+      positions: editing.positions,
+      attributes: editedAttributes(),
+    },
+  });
+  if (turn !== recommendTurn || !editing) return;
+  editing.recommended = value;
+  el("recommended").textContent = value === null ? "" : text.recommended(value);
+  el("use-recommended").hidden = value === null;
+}
+
+function editChanged() {
+  el("apply").disabled = !editIsValid();
+  cancelAnimationFrame(recommendFrame);
+  recommendFrame = requestAnimationFrame(() => updateRecommended().catch(fail));
+}
+
+function abilityField(label, value, onChange) {
+  const field = make("label");
+  const input = editInput(value, MIN_ABILITY, MAX_ABILITY, label, onChange);
+  field.append(make("span", label), input);
+  return [field, input];
+}
+
+function showEditor() {
+  const { player, live } = editing;
+  const isGoalkeeper = live.positions[0] >= NATURAL_POSITION;
+  const [currentField, currentInput] = abilityField(text.stats.current, live.currentAbility, (value) => {
+    editing.current = value;
+  });
+  const [potentialField] = abilityField(text.stats.potential, live.potentialAbility, (value) => {
+    editing.potential = value;
+  });
+  const recommended = make("span", "", "recommended");
+  recommended.id = "recommended";
+  const use = make("button", text.useRecommended, "link");
+  use.type = "button";
+  use.id = "use-recommended";
+  use.hidden = true;
+  use.addEventListener("click", () => {
+    currentInput.value = editing.recommended;
+    currentInput.dispatchEvent(new Event("input"));
+  });
+  const abilities = make("div", undefined, "edit-abilities");
+  abilities.append(currentField, potentialField, recommended, use);
+
+  const groups = make("div", undefined, "groups");
+  groups.append(
+    editGroup(text.groups[isGoalkeeper ? "goalkeeping" : "technical"], attributeRows(GROUPS[isGoalkeeper ? "goalkeeping" : "technical"])),
+    editGroup(text.groups.mental, attributeRows(GROUPS.mental)),
+    editGroup(text.groups.physical, attributeRows(GROUPS.physical)),
+    editGroup(text.groups.hidden, attributeRows(GROUPS.hidden)),
+    editGroup(text.groups.feet, attributeRows(GROUPS.feet)),
+    editGroup(text.positionsGroup, positionRows())
+  );
+
+  const apply = make("button", text.apply, "primary");
+  apply.type = "button";
+  apply.id = "apply";
+  apply.addEventListener("click", () => applyEdit().catch(fail));
+  const cancel = make("button", text.cancel, "link");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => {
+    editing = null;
+    notify(null);
+    showPlayer(player);
+  });
+  const actions = make("div", undefined, "edit-actions");
+  actions.append(apply, cancel);
+
+  el("detail").replaceChildren(make("h1", player.name), abilities, groups, actions);
+  el("detail").scrollTop = 0;
+  updateRecommended().catch(fail);
+}
+
+async function openEditor(player) {
+  notify(text.locating);
+  const live = await invoke("live_locate", { positions: player.positions, attributes: player.attributes });
+  notify(null);
+  editing = {
+    player,
+    live,
+    shown: live.attributes.map((value) => Math.round(value / ATTRIBUTE_SCALE)),
+    positions: [...live.positions],
+    current: live.currentAbility,
+    potential: live.potentialAbility,
+    recommended: null,
+  };
+  showEditor();
+}
+
+async function applyEdit() {
+  const { player, live } = editing;
+  const attributes = editedAttributes();
+  el("apply").disabled = true;
+  el("apply").textContent = text.applying;
+  try {
+    await invoke("live_apply", {
+      edit: {
+        address: live.address,
+        before: [...live.positions, ...live.attributes],
+        after: [...editing.positions, ...attributes],
+        currentBefore: live.currentAbility,
+        potentialBefore: live.potentialAbility,
+        currentAfter: editing.current,
+        potentialAfter: editing.potential,
+      },
+    });
+  } catch (error) {
+    el("apply").textContent = text.apply;
+    el("apply").disabled = false;
+    throw error;
+  }
+  player.positions = [...editing.positions];
+  player.attributes = attributes;
+  player.currentAbility = editing.current;
+  player.potentialAbility = editing.potential;
+  editing = null;
+  showPlayer(player);
+  notify(text.applied);
+}
+
+function showLive() {
+  el("live").textContent = liveConnected ? text.liveOn : text.liveStart;
+  el("live").disabled = liveConnected;
+  if (currentPlayer && !editing) showPlayer(currentPlayer);
+}
+
+async function checkLive() {
+  const status = await invoke("live_status");
+  if (status.connected !== liveConnected) {
+    liveConnected = status.connected;
+    showLive();
+  }
+  return liveConnected;
+}
+
+function waitForLive(attempts) {
+  if (attempts === 0) return showLive();
+  setTimeout(async () => {
+    if (!(await checkLive().catch(() => false))) waitForLive(attempts - 1);
+  }, LIVE_POLL_MS);
+}
+
+async function startLive() {
+  await invoke("live_start");
+  el("live").textContent = text.liveWaiting;
+  el("live").disabled = true;
+  waitForLive(LIVE_POLL_ATTEMPTS);
 }
 
 function valueText(player) {
@@ -488,6 +778,7 @@ async function search() {
   el("rows").replaceChildren(...rows);
   el("results").scrollTop = 0;
   showCount(total);
+  if (editing) return;
   if (rows.length) selectRow(rows[0], players[0]);
   else el("detail").replaceChildren(make("p", text.noPlayers, "meta"));
 }
@@ -619,7 +910,13 @@ async function start() {
   notify(text.noSave);
 
   el("save").addEventListener("change", () => saveChosen().catch(fail));
-  window.addEventListener("focus", () => refreshSaves().catch(fail));
+  window.addEventListener("focus", () => {
+    refreshSaves().catch(fail);
+    checkLive().catch(() => {});
+  });
+  el("live").addEventListener("click", () => startLive().catch(fail));
+  showLive();
+  checkLive().catch(() => {});
   el("create").addEventListener("click", createCopy);
   el("search").addEventListener("input", queueSearch);
   el("more").textContent = text.more;

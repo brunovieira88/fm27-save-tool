@@ -80,6 +80,31 @@ pub fn find(memory: &impl Memory, pattern: &[u8], tolerance: usize) -> Vec<u64> 
     found
 }
 
+/// Compares a pattern after every marker. Scanning markers first makes this
+/// fast even when training has changed some of the pattern's values.
+pub fn find_after_marker(
+    memory: &impl Memory,
+    marker: &[u8],
+    pattern: &[u8],
+    tolerance: usize,
+) -> Vec<(u64, usize)> {
+    let mut current = vec![0u8; pattern.len()];
+    let mut found: Vec<(u64, usize)> = find(memory, marker, 0)
+        .into_iter()
+        .filter_map(|address| {
+            let start = address + marker.len() as u64;
+            if !memory.read(start, &mut current) {
+                return None;
+            }
+            let count = differences(&current, pattern, tolerance);
+            (count <= tolerance).then_some((start, count))
+        })
+        .collect();
+    current.fill(0);
+    found.sort_unstable_by_key(|&(_, count)| count);
+    found
+}
+
 /// Writes only over the exact bytes the caller expects, inside data memory.
 pub fn write_checked(memory: &impl Memory, address: u64, expected: &[u8], new: &[u8]) -> Result<(), WriteError> {
     if new.len() > MAX_WRITE_LEN {
@@ -184,6 +209,18 @@ mod tests {
     #[test]
     fn reports_nothing_when_absent() {
         assert!(find(&FakeMemory::new(vec![0; 500]), PATTERN, 0).is_empty());
+    }
+
+    #[test]
+    fn compares_after_each_marker() {
+        let memory = FakeMemory::new(vec![0; 500]);
+        memory.write(0x1000 + 100, b"MARKattribute-block");
+        memory.write(0x1000 + 300, b"MARKattribXYe-block");
+        memory.write(0x1000 + 400, b"MARKzzzzzzzzzzzzzzz");
+        assert_eq!(
+            find_after_marker(&memory, b"MARK", PATTERN, 3),
+            [(0x1000 + 104, 0), (0x1000 + 304, 2)]
+        );
     }
 
     #[test]

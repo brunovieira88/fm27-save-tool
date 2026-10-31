@@ -1,6 +1,7 @@
 //! Reads Football Manager 27 `.fm` saves and creates copies with attribute
 //! masking removed. The original save is never modified.
 
+mod ability;
 mod clubs;
 mod container;
 mod error;
@@ -10,6 +11,7 @@ mod players;
 mod safe_write;
 mod verify;
 
+pub use ability::AbilityModel;
 pub use container::{Entry, Index};
 pub use error::SaveError;
 pub use filter::{

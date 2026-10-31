@@ -17,6 +17,15 @@ Conclusões obtidas a analisar só dados do save (build 27.0.0+2486695).
 - Relativamente ao início das posições: `u16 capacidade atual` em -24 e `u16 potencial` em -22.
 - Depois vêm 15 bytes de posições (1 a 20) e 54 bytes de atributos na escala 5 a 100.
 
+## Memória do jogo
+
+- O objeto do jogador guarda os mesmos 69 bytes do save, antecedidos por um ponteiro fixo da sessão. As cópias das fotografias de jogo não têm esse ponteiro.
+- Capacidade e potencial são `u16` em +276 e +278 a partir das posições. O byte em +282 parece ser a capacidade máxima atingida.
+
+## Capacidade recomendada
+
+O jogo calcula-a por posição, com pesos por atributo. A app ajusta um modelo por grupo de posições aos jogadores do save, com custo extra acima de 16 e número de posições naturais. Erro médio de 1,8 pontos em jogadores fora do treino.
+
 ## Posições
 
 Ordem: GR, líbero, D(E), D(C), D(D), MDC, M(E), M(C), M(D), MO(E), MO(C), MO(D), PL, DA(E), DA(D).
