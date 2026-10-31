@@ -4,12 +4,14 @@
 mod container;
 mod error;
 mod fog;
+mod players;
 mod safe_write;
 mod verify;
 
 pub use container::{Entry, Index};
 pub use error::SaveError;
 pub use fog::{analyze, make_visible, Analysis, MaskState};
+pub use players::{read_players, Player, ATTRIBUTE_COUNT, PERSONALITY_COUNT, POSITION_COUNT};
 pub use safe_write::{create_visible_copy, create_visible_copy_with_hook};
 pub use verify::verify_patch;
 

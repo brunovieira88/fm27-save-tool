@@ -11,8 +11,8 @@
     "windows": [
       {
         "title": "FM27 Save Tool",
-        "width": 680,
-        "height": 600,
+        "width": 900,
+        "height": 760,
         "minWidth": 520,
         "minHeight": 480
       }

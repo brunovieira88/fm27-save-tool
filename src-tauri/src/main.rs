@@ -2,20 +2,24 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
-use fm_save::{analyze, create_visible_copy, MaskState, SaveError};
+use fm_save::{analyze, create_visible_copy, read_players, MaskState, Player, SaveError};
 use serde::Serialize;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::async_runtime::spawn_blocking;
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
 
 const GAME_FOLDER: &str = "Sports Interactive/Football Manager 27";
 const SAVE_FOLDERS: &[&str] = &["cloud/games", "games"];
 const GAME_MARKER: &str = "football manager 27";
 const WINDOWS_GAME_EXE: &str = "fm.exe";
+const MAX_RESULTS: usize = 100;
 
 #[derive(Debug, Serialize)]
 struct ApiError {
@@ -127,6 +131,101 @@ fn copy_suffix(lang: &str) -> &'static str {
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlayerView {
+    name: String,
+    birth_year: u16,
+    current_ability: u16,
+    potential_ability: u16,
+    positions: Vec<u8>,
+    attributes: Vec<u8>,
+    personality: Vec<u8>,
+}
+
+impl From<&Player> for PlayerView {
+    fn from(player: &Player) -> Self {
+        Self {
+            name: player.name.clone(),
+            birth_year: player.birth_year,
+            current_ability: player.current_ability,
+            potential_ability: player.potential_ability,
+            positions: player.positions.to_vec(),
+            attributes: player.attributes.to_vec(),
+            personality: player.personality.to_vec(),
+        }
+    }
+}
+
+struct LoadedPlayers {
+    path: String,
+    /// Sorted by current ability, each with its name folded for searching.
+    players: Vec<(String, Player)>,
+}
+
+#[derive(Default)]
+struct PlayerStore(Mutex<Option<Arc<LoadedPlayers>>>);
+
+impl PlayerStore {
+    fn current(&self) -> Option<Arc<LoadedPlayers>> {
+        self.0.lock().ok()?.clone()
+    }
+
+    fn set(&self, loaded: Arc<LoadedPlayers>) {
+        if let Ok(mut current) = self.0.lock() {
+            *current = Some(loaded);
+        }
+    }
+}
+
+/// Lets "joao" find "João".
+fn fold(text: &str) -> String {
+    text.nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn load_from_save(path: String) -> Result<LoadedPlayers, SaveError> {
+    let mut players: Vec<(String, Player)> = read_players(Path::new(&path))?
+        .into_iter()
+        .map(|player| (fold(&player.name), player))
+        .collect();
+    players.sort_by_key(|(_, player)| std::cmp::Reverse(player.current_ability));
+    Ok(LoadedPlayers { path, players })
+}
+
+fn search(loaded: &LoadedPlayers, query: &str) -> Vec<PlayerView> {
+    let terms: Vec<String> = fold(query).split_whitespace().map(str::to_string).collect();
+    loaded
+        .players
+        .iter()
+        .filter(|(name, _)| terms.iter().all(|term| name.contains(term)))
+        .take(MAX_RESULTS)
+        .map(|(_, player)| player.into())
+        .collect()
+}
+
+#[tauri::command]
+async fn load_players(path: String, store: State<'_, PlayerStore>) -> Result<usize, ApiError> {
+    if let Some(loaded) = store.current().filter(|loaded| loaded.path == path) {
+        return Ok(loaded.players.len());
+    }
+    let loaded = spawn_blocking(move || load_from_save(path))
+        .await
+        .map_err(|_| internal_error())??;
+    let count = loaded.players.len();
+    store.set(Arc::new(loaded));
+    Ok(count)
+}
+
+#[tauri::command]
+fn search_players(query: String, store: State<'_, PlayerStore>) -> Vec<PlayerView> {
+    store
+        .current()
+        .map_or_else(Vec::new, |loaded| search(&loaded, &query))
+}
+
 #[tauri::command]
 async fn list_saves() -> Result<Vec<SaveInfo>, ApiError> {
     spawn_blocking(find_saves).await.map_err(|_| internal_error())
@@ -172,12 +271,15 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(PlayerStore::default())
         .invoke_handler(tauri::generate_handler![
             list_saves,
             game_running,
             pick_save,
             create_visible,
-            show_in_folder
+            show_in_folder,
+            load_players,
+            search_players
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");
@@ -205,6 +307,11 @@ mod tests {
     fn names_the_copy_in_the_interface_language() {
         assert_eq!(copy_suffix("pt"), "atributos visiveis");
         assert_eq!(copy_suffix("en"), "attributes visible");
+    }
+
+    #[test]
+    fn folds_accents_and_case() {
+        assert_eq!(fold("João Félix"), "joao felix");
     }
 
     #[test]

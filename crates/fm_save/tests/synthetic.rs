@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fm_save::{
-    analyze, create_visible_copy, create_visible_copy_with_hook, make_visible, verify_patch,
-    MaskState, SaveError,
+    analyze, create_visible_copy, create_visible_copy_with_hook, make_visible, read_players,
+    verify_patch, MaskState, SaveError,
 };
 
 const SUFFIX: &str = "atributos visiveis";
@@ -220,4 +220,35 @@ fn real_save() {
     let analysis = analyze(&copy).unwrap();
     println!("{analysis:?}");
     assert_eq!(analysis.state, MaskState::Visible);
+}
+
+/// Compares two players with the values shown in the game.
+/// Runs against a real save: FM27_SAVE=/path/save.fm cargo test -- --ignored
+#[test]
+#[ignore = "needs a real save in FM27_SAVE"]
+fn real_players() {
+    let source = PathBuf::from(std::env::var("FM27_SAVE").unwrap());
+    let started = std::time::Instant::now();
+    let players = read_players(&source).unwrap();
+    println!("{} players in {:?}", players.len(), started.elapsed());
+    let shown = |value: u8| (f32::from(value) / 5.0).round() as u8;
+    let find = |name: &str, year: u16| {
+        let matches: Vec<_> = players
+            .iter()
+            .filter(|p| p.name.contains(name) && p.birth_year == year)
+            .collect();
+        println!("{name}: {:?}", matches.iter().map(|p| (&p.name, p.current_ability, p.potential_ability)).collect::<Vec<_>>());
+        matches[0].clone()
+    };
+    let otamendi = find("Otamendi", 1988);
+    assert_eq!(shown(otamendi.attributes[40]), 20);
+    assert_eq!(shown(otamendi.attributes[9]), 16);
+    assert_eq!(otamendi.positions[3], 20);
+    let trubin = find("Trubin", 2001);
+    assert_eq!(shown(trubin.attributes[11]), 16);
+    assert_eq!(trubin.positions[0], 20);
+    for (name, year) in [("Mbapp", 1998), ("Haaland", 2000), ("Pavlidis", 1998), ("Bernardo Silva", 1994)] {
+        let player = find(name, year);
+        println!("  positions {:?}", player.positions);
+    }
 }

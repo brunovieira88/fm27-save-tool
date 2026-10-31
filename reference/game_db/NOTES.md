@@ -4,18 +4,36 @@ Conclusões obtidas a analisar só dados do save (build 27.0.0+2486695).
 
 - O bloco `game_db` tem 218 MB descomprimido. As tabelas de nomes guardam `u32 id, u32 tamanho, utf8`.
 - Há cerca de 112 mil blocos de jogadores, entre os offsets 72 MB e 208 MB.
-- O bloco de um jogador fica antes do cabeçalho da pessoa, a cerca de 700 a 1100 bytes.
+- O bloco de um jogador fica antes do cabeçalho da pessoa, a cerca de 700 a 1100 bytes. Foram lidos 112 489 jogadores em cerca de 0,7 segundos.
 - Cabeçalho da pessoa: `u32 nome, 0, u32 apelido, 0, u32 nome comum, 0, u32 tamanho, nome completo, u16 dia do ano, u16 ano`.
 - Relativamente ao início das posições: `u16 capacidade atual` em -24 e `u16 potencial` em -22.
 - Depois vêm 15 bytes de posições (1 a 20) e 54 bytes de atributos na escala 5 a 100.
 
-## Posições confirmadas
+## Posições
 
-Índice 0 é guarda-redes, 3 é defesa-central e 12 é ponta de lança.
+Ordem: GR, líbero, D(E), D(C), D(D), MDC, M(E), M(C), M(D), MO(E), MO(C), MO(D), PL, DA(E), DA(D).
+GR, D(C), D(D) e PL confirmados com capturas ou jogadores conhecidos. As restantes são coerentes com jogadores conhecidos.
 
-## Atributos
+## Atributos, escala 5 a 100
 
-Por posição: guarda-redes exclusivos nos índices 11 a 16, 19, 21 e 31 a 33. Pé esquerdo 24 e pé direito 25 são hipóteses fortes.
-A ordem completa ainda não está confirmada: falta comparar com os valores mostrados no jogo.
+O valor mostrado no jogo é `round(valor / 5)`. Comparação exata com o jogo: Otamendi 36 de 36 e Trubin 32 de 32.
 
-Confirmados por dados: Mbappé 192/197, Haaland 187/195, Trubin 145/155, Otamendi 138/159, Pavlidis 150/158.
+- **Técnicos:** 0 Cruzamentos, 1 Finta, 2 Finalização, 3 Cabeceamento, 4 Remates de Longe, 5 Marcação, 7 Passe, 8 Penáltis, 9 Desarme, 22 Primeiro Toque, 23 Técnica, 27 Cantos, 30 Lançamentos Longos, 35 Livres.
+- **Mentais:** 6 Sem Bola, 10 Visão, 17 Antecipação, 18 Decisões, 20 Posicionamento, 26 Imprevisibilidade, 28 Trabalho de Equipa, 29 Índice de Trabalho, 40 Liderança, 43 Bravura, 45 Agressividade, 51 Determinação, 52 Compostura, 53 Concentração.
+- **Físicos:** 34 Aceleração, 36 Força, 37 Resistência, 38 Velocidade, 39 Impulsão, 42 Equilíbrio, 46 Agilidade, 50 Aptidão Física.
+- **Guarda-redes:** 11 Jogo de Mãos, 12 Alcance Aéreo, 13 Comando de Área, 14 Comunicação, 15 Pontapé, 16 Lançamentos, 19 Um Para Um, 21 Reflexos, 31 Excentricidade.
+- **Pés:** 24 esquerdo, 25 direito.
+
+Separados por estatística: 12 e 21 (correlação de 12 com Impulsão 0,73), 13 e 15, 37 e 42, 43 e 51.
+
+### Não confirmados
+
+- 32 Saídas e 33 Socar: valores iguais no Trubin, atribuição fraca.
+- Ocultos: 41 Jogo Sujo, 44 Consistência, 47 Jogos Importantes, 48 Propensão a Lesões, 49 Versatilidade.
+
+## Personalidade, escala 1 a 20
+
+Fica 18 bytes depois da data de nascimento: Adaptabilidade, Ambição, Lealdade, Pressão, Profissionalismo, Desportivismo, Temperamento, Controvérsia.
+Ordem deduzida por estatística e jogadores conhecidos. Cerca de 2% dos jogadores têm valores fora do intervalo.
+
+Confirmados por dados: Mbappé 192/197, Haaland 187/195, Trubin 146/155, Otamendi 138/159, Pavlidis 150/158.

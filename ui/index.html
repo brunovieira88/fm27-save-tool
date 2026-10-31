@@ -18,6 +18,12 @@
       <p id="intro"></p>
     </header>
 
+    <nav class="tabs" aria-label="Secções">
+      <button id="tab-saves" type="button" class="tab" aria-pressed="true"></button>
+      <button id="tab-players" type="button" class="tab" aria-pressed="false"></button>
+    </nav>
+
+    <div id="view-saves" class="view">
     <p id="game-warning" class="notice" role="status" hidden></p>
 
     <section aria-labelledby="saves-title">
@@ -36,6 +42,17 @@
     <div id="result" class="result" role="status" hidden>
       <p id="result-text"></p>
       <button id="reveal" type="button" class="secondary" hidden></button>
+    </div>
+    </div>
+
+    <div id="view-players" class="view" hidden>
+      <p id="players-source" class="muted"></p>
+      <input id="player-search" class="search" type="search" autocomplete="off" spellcheck="false">
+      <p id="players-status" class="muted" role="status" hidden></p>
+      <div class="players">
+        <div id="player-results" class="player-results"></div>
+        <article id="player-detail" class="player-detail" hidden></article>
+      </div>
     </div>
 
     <footer id="disclaimer"></footer>
