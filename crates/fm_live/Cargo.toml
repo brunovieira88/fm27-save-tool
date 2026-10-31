@@ -1,0 +1,12 @@
+[package]
+name = "fm_live"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libc = "0.2"
+mach2 = "0.4"
+memchr = "2"

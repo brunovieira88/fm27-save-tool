@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/fm_save", "src-tauri"]
+members = ["crates/fm_live", "crates/fm_save", "src-tauri"]
 resolver = "2"
 
 [workspace.package]
