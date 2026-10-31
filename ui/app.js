@@ -23,6 +23,7 @@ const TEXT = {
     kinds: { latest: "último", auto: "automático", backup: "cópia de segurança" },
     unrecognised: "não reconhecido",
     create: "Mostrar atributos",
+    alreadyVisible: "Atributos visíveis",
     creating: "A criar cópia…",
     loading: "A ler jogadores…",
     noSave: "Escolhe um save do FM27.",
@@ -71,6 +72,7 @@ const TEXT = {
     kinds: { latest: "latest", auto: "autosave", backup: "backup" },
     unrecognised: "not recognised",
     create: "Show attributes",
+    alreadyVisible: "Attributes visible",
     creating: "Creating copy…",
     loading: "Reading players…",
     noSave: "Choose an FM27 save.",
@@ -500,8 +502,10 @@ function showSaves() {
 
 function showSave() {
   notify(save.state === "hidden" && !save.versionTested ? text.untested : null);
-  el("create").hidden = save.state !== "hidden";
-  el("create").textContent = text.create;
+  const hidden = save.state === "hidden";
+  el("create").hidden = false;
+  el("create").disabled = !hidden;
+  el("create").textContent = hidden ? text.create : text.alreadyVisible;
 }
 
 async function openSave(next) {
@@ -572,11 +576,10 @@ async function createCopy() {
     mergeSaves(await invoke("list_saves"));
     await openSave(saves.find((item) => item.path === created.path) ?? created);
   } catch (error) {
-    el("create").textContent = text.create;
+    busy = false;
+    showSave();
     fail(error);
   }
-  busy = false;
-  el("create").disabled = false;
 }
 
 async function start() {
