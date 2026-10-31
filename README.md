@@ -7,11 +7,11 @@ Cria uma cópia de um save do Football Manager 27 com os atributos dos jogadores
 ## Como usar
 
 1. Grava e fecha o FM27.
-2. Abre a app. O save mais recente abre sozinho. Para usar outro, carrega em **Trocar save**.
+2. Abre a app. O último save abre sozinho. Para usar outro, escolhe-o na lista junto à pesquisa.
 3. Se os atributos estiverem escondidos, carrega em **Mostrar atributos**.
 4. No FM27, carrega o save novo, que termina em `(atributos visiveis)`.
 
-Para consultar um jogador, escreve o nome na pesquisa. A app mostra o que está gravado no save e não altera nada.
+Para consultar um jogador, escreve o nome na pesquisa. Em **Filtros** podes escolher posições, juntar condições sobre atributos e ordenar por qualquer valor. A app mostra o que está gravado no save e não altera nada.
 
 Os atributos ocultos, como a consistência, continuam escondidos.
 

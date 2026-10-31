@@ -3,6 +3,7 @@
 
 mod container;
 mod error;
+mod filter;
 mod fog;
 mod players;
 mod safe_write;
@@ -10,6 +11,10 @@ mod verify;
 
 pub use container::{Entry, Index};
 pub use error::SaveError;
+pub use filter::{
+    plays_any, stat_value, Condition, STAT_BIRTH_YEAR, STAT_CURRENT_ABILITY, STAT_PERSONALITY,
+    STAT_POTENTIAL_ABILITY,
+};
 pub use fog::{analyze, make_visible, Analysis, MaskState};
 pub use players::{read_players, Player, ATTRIBUTE_COUNT, PERSONALITY_COUNT, POSITION_COUNT};
 pub use safe_write::{create_visible_copy, create_visible_copy_with_hook};

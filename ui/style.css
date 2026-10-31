@@ -14,7 +14,7 @@ html, body { height: 100%; margin: 0; }
 
 body {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   overflow: hidden;
   background: #fff;
   color: var(--ink);
@@ -30,7 +30,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--green); out
 
 header { display: flex; gap: 14px; align-items: center; padding: 14px; }
 
-input {
+#search {
   flex: 1;
   min-width: 0;
   height: 38px;
@@ -50,7 +50,63 @@ main {
   min-height: 0;
 }
 
-#results { padding: 0 8px; overflow-y: auto; contain: strict; }
+.list { display: flex; flex-direction: column; min-height: 0; }
+
+#count { margin: 0 16px 4px; color: var(--secondary); font-size: 12px; }
+
+#results { flex: 1; padding: 0 8px; overflow-y: auto; contain: strict; }
+
+#filters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 45vh;
+  margin: 0 14px 12px;
+  padding: 12px;
+  overflow-y: auto;
+  border-radius: 10px;
+  background: var(--fill);
+}
+
+#positions, #conditions, .filter-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+
+#conditions { flex-direction: column; align-items: stretch; }
+
+#conditions:empty { display: none; }
+
+.filter-actions { gap: 8px 16px; }
+
+.chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.chip[aria-pressed="true"] { background: var(--green); color: #fff; }
+
+.condition { display: grid; grid-template-columns: minmax(0, 1fr) 52px 64px auto; gap: 8px; align-items: center; }
+
+select, .condition input {
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+select { padding: 0 6px; }
+
+.condition input { width: 100%; padding: 0 8px; user-select: text; }
+
+.sort { display: flex; flex: 1; gap: 8px; align-items: center; min-width: 220px; color: var(--secondary); font-size: 13px; }
+
+.sort select { flex: 1; min-width: 0; color: var(--ink); }
 
 .row {
   display: flex;
@@ -93,6 +149,8 @@ h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 .stat .high { color: var(--green); font-weight: 600; }
 
 #status { margin: -6px 14px 10px; color: var(--secondary); font-size: 12px; }
+
+#save { flex: 0 1 260px; min-width: 150px; height: 32px; background: var(--fill); }
 
 .link { flex: none; padding: 0; border: 0; background: none; color: var(--green); font-weight: 500; }
 

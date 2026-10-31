@@ -1,24 +1,33 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
-use fm_save::{analyze, create_visible_copy, read_players, MaskState, Player, SaveError};
-use serde::Serialize;
+use fm_save::{
+    analyze, create_visible_copy, plays_any, read_players, stat_value, Condition, MaskState,
+    Player, SaveError, STAT_BIRTH_YEAR, STAT_CURRENT_ABILITY,
+};
+use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::async_runtime::spawn_blocking;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
 const GAME_FOLDER: &str = "Sports Interactive/Football Manager 27";
 const SAVE_FOLDERS: &[&str] = &["cloud/games", "games"];
+const LAST_SAVED_PREFERENCE: &str = "Preferences/version 6/last_saved_game.xml";
+const AUTO_SAVE_NAME: &str = "auto save";
+const BACKUP_SAVE_NAME: &str = "last save overwrite backup";
 const GAME_MARKER: &str = "football manager 27";
 const WINDOWS_GAME_EXE: &str = "fm.exe";
-const MAX_RESULTS: usize = 60;
+const MAX_RESULTS: usize = 100;
+/// Sort key that follows the interface's stat numbering after the stats.
+const SORT_BY_NAME: usize = STAT_BIRTH_YEAR + 1;
 
 #[derive(Debug, Serialize)]
 struct ApiError {
@@ -42,6 +51,7 @@ struct SaveInfo {
     name: String,
     modified_ms: u64,
     state: &'static str,
+    kind: &'static str,
     error: Option<String>,
     game_version: Option<String>,
     version_tested: bool,
@@ -73,6 +83,7 @@ fn describe(path: &Path) -> SaveInfo {
         name,
         modified_ms: modified_ms(path),
         state,
+        kind: "save",
         error,
         game_version,
         version_tested,
@@ -81,17 +92,65 @@ fn describe(path: &Path) -> SaveInfo {
 
 /// The Windows locations are candidates: they have not been confirmed on a
 /// real install, which is why the interface also offers a file picker.
-fn save_folders() -> Vec<PathBuf> {
+fn game_folders() -> Vec<PathBuf> {
     [dirs::data_local_dir(), dirs::document_dir()]
         .into_iter()
         .flatten()
-        .flat_map(|root| {
-            SAVE_FOLDERS.iter().map(move |folder| root.join(GAME_FOLDER).join(folder))
-        })
+        .map(|root| root.join(GAME_FOLDER))
         .collect()
 }
 
+fn save_folders() -> Vec<PathBuf> {
+    game_folders()
+        .iter()
+        .flat_map(|game| SAVE_FOLDERS.iter().map(move |folder| game.join(folder)))
+        .collect()
+}
+
+/// The preference is a small XML record: `<string id="value" value="..."/>`.
+fn parse_saved_name(xml: &str) -> Option<String> {
+    const VALUE: &str = "value=\"";
+    let start = xml.rfind(VALUE)? + VALUE.len();
+    let end = xml[start..].find('"')?;
+    let name = xml[start..start + end]
+        .replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    Some(name)
+}
+
+fn last_saved_name() -> Option<String> {
+    game_folders()
+        .iter()
+        .find_map(|game| fs::read_to_string(game.join(LAST_SAVED_PREFERENCE)).ok())
+        .and_then(|xml| parse_saved_name(&xml))
+}
+
+fn save_kind(name: &str, last_saved: Option<&str>) -> &'static str {
+    let lower = name.to_lowercase();
+    if last_saved == Some(name) {
+        "latest"
+    } else if lower == BACKUP_SAVE_NAME {
+        "backup"
+    } else if lower.starts_with(AUTO_SAVE_NAME) {
+        "auto"
+    } else {
+        "save"
+    }
+}
+
+fn kind_rank(kind: &str) -> u8 {
+    match kind {
+        "latest" => 0,
+        "backup" => 2,
+        _ => 1,
+    }
+}
+
 fn find_saves() -> Vec<SaveInfo> {
+    let last_saved = last_saved_name();
     let mut saves: Vec<SaveInfo> = save_folders()
         .iter()
         .filter_map(|folder| fs::read_dir(folder).ok())
@@ -100,8 +159,9 @@ fn find_saves() -> Vec<SaveInfo> {
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("fm")))
         .map(|path| describe(&path))
+        .map(|save| SaveInfo { kind: save_kind(&save.name, last_saved.as_deref()), ..save })
         .collect();
-    saves.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    saves.sort_by_key(|save| (kind_rank(save.kind), std::cmp::Reverse(save.modified_ms)));
     saves
 }
 
@@ -158,6 +218,7 @@ impl From<&Player> for PlayerView {
 
 struct LoadedPlayers {
     path: String,
+    modified: u64,
     /// Sorted by current ability, each with its name folded for searching.
     players: Vec<(String, Player)>,
 }
@@ -191,29 +252,87 @@ fn load_from_save(path: String) -> Result<LoadedPlayers, SaveError> {
         .map(|player| (fold(&player.name), player))
         .collect();
     players.sort_by_key(|(_, player)| std::cmp::Reverse(player.current_ability));
-    Ok(LoadedPlayers { path, players })
+    let modified = modified_ms(Path::new(&path));
+    Ok(LoadedPlayers { path, modified, players })
 }
 
-fn search(loaded: &LoadedPlayers, query: &str) -> Vec<PlayerView> {
-    let terms: Vec<String> = fold(query).split_whitespace().map(str::to_string).collect();
-    loaded
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConditionRequest {
+    stat: usize,
+    at_least: bool,
+    value: i32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchRequest {
+    query: String,
+    positions: Vec<usize>,
+    conditions: Vec<ConditionRequest>,
+    sort: usize,
+    descending: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct SearchResult {
+    total: usize,
+    players: Vec<PlayerView>,
+}
+
+type Hit = (Option<i32>, usize);
+
+/// Players without a value stay last; ties keep the order by current ability.
+fn compare_hits(a: &Hit, b: &Hit, request: &SearchRequest, loaded: &LoadedPlayers) -> Ordering {
+    let by_key = if request.sort == SORT_BY_NAME {
+        loaded.players[a.1].0.cmp(&loaded.players[b.1].0)
+    } else {
+        match (a.0, b.0) {
+            (Some(x), Some(y)) => x.cmp(&y),
+            (Some(_), None) => return Ordering::Less,
+            (None, Some(_)) => return Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+    };
+    let by_key = if request.descending { by_key.reverse() } else { by_key };
+    by_key.then(a.1.cmp(&b.1))
+}
+
+fn search(loaded: &LoadedPlayers, request: &SearchRequest) -> SearchResult {
+    let terms: Vec<String> = fold(&request.query).split_whitespace().map(str::to_string).collect();
+    let conditions: Vec<Condition> = request
+        .conditions
+        .iter()
+        .map(|c| Condition { stat: c.stat, at_least: c.at_least, value: c.value })
+        .collect();
+    let mut hits: Vec<Hit> = loaded
         .players
         .iter()
-        .filter(|(name, _)| terms.iter().all(|term| name.contains(term)))
-        .take(MAX_RESULTS)
-        .map(|(_, player)| player.into())
-        .collect()
-}
+        .enumerate()
+        .filter(|(_, (name, player))| {
+            terms.iter().all(|term| name.contains(term))
+                && plays_any(player, &request.positions)
+                && conditions.iter().all(|condition| condition.passes(player))
+        })
+        .map(|(index, (_, player))| (stat_value(player, request.sort), index))
+        .collect();
 
-#[tauri::command]
-fn show_save_name(app: AppHandle, name: String) -> Result<(), ApiError> {
-    let window = app.get_webview_window("main").ok_or_else(internal_error)?;
-    window.set_title(&name).map_err(|_| internal_error())
+    let total = hits.len();
+    let order = |a: &Hit, b: &Hit| compare_hits(a, b, request, loaded);
+    if total > MAX_RESULTS {
+        hits.select_nth_unstable_by(MAX_RESULTS - 1, order);
+        hits.truncate(MAX_RESULTS);
+    }
+    hits.sort_unstable_by(order);
+    let players = hits.iter().map(|&(_, index)| (&loaded.players[index].1).into()).collect();
+    SearchResult { total, players }
 }
 
 #[tauri::command]
 async fn load_players(path: String, store: State<'_, PlayerStore>) -> Result<usize, ApiError> {
-    if let Some(loaded) = store.current().filter(|loaded| loaded.path == path) {
+    let modified = modified_ms(Path::new(&path));
+    let current = store.current();
+    if let Some(loaded) = current.filter(|l| l.path == path && l.modified == modified) {
         return Ok(loaded.players.len());
     }
     let loaded = spawn_blocking(move || load_from_save(path))
@@ -227,13 +346,13 @@ async fn load_players(path: String, store: State<'_, PlayerStore>) -> Result<usi
 /// Runs off the main thread so typing never waits for a search.
 #[tauri::command]
 async fn search_players(
-    query: String,
+    request: SearchRequest,
     store: State<'_, PlayerStore>,
-) -> Result<Vec<PlayerView>, ApiError> {
+) -> Result<SearchResult, ApiError> {
     let Some(loaded) = store.current() else {
-        return Ok(Vec::new());
+        return Ok(SearchResult { total: 0, players: Vec::new() });
     };
-    spawn_blocking(move || search(&loaded, &query))
+    spawn_blocking(move || search(&loaded, &request))
         .await
         .map_err(|_| internal_error())
 }
@@ -281,7 +400,6 @@ fn main() {
             game_running,
             pick_save,
             create_visible,
-            show_save_name,
             load_players,
             search_players
         ])
@@ -313,6 +431,101 @@ mod tests {
         assert_eq!(copy_suffix("en"), "attributes visible");
     }
 
+    fn request(query: &str) -> SearchRequest {
+        SearchRequest {
+            query: query.into(),
+            positions: Vec::new(),
+            conditions: Vec::new(),
+            sort: STAT_CURRENT_ABILITY,
+            descending: true,
+        }
+    }
+
+    fn sample(name: &str, ability: u16, finishing: u8, position: usize) -> (String, Player) {
+        let mut player = Player {
+            name: name.into(),
+            birth_year: 2000,
+            current_ability: ability,
+            potential_ability: ability,
+            positions: [1; fm_save::POSITION_COUNT],
+            attributes: [50; fm_save::ATTRIBUTE_COUNT],
+            personality: [10; fm_save::PERSONALITY_COUNT],
+        };
+        player.attributes[2] = finishing;
+        player.positions[position] = 20;
+        (fold(name), player)
+    }
+
+    fn loaded() -> LoadedPlayers {
+        LoadedPlayers {
+            path: String::new(),
+            modified: 0,
+            players: vec![
+                sample("Vieira", 150, 40, 3),
+                sample("Costa", 140, 90, 12),
+                sample("Alves", 130, 75, 12),
+            ],
+        }
+    }
+
+    fn names(result: &SearchResult) -> Vec<&str> {
+        result.players.iter().map(|p| p.name.as_str()).collect()
+    }
+
+    #[test]
+    fn combines_position_and_attribute_filters() {
+        let filtered = SearchRequest {
+            positions: vec![12],
+            conditions: vec![ConditionRequest { stat: 2, at_least: true, value: 16 }],
+            ..request("")
+        };
+        let result = search(&loaded(), &filtered);
+        assert_eq!(result.total, 1);
+        assert_eq!(names(&result), ["Costa"]);
+    }
+
+    #[test]
+    fn sorts_by_any_stat_in_both_directions() {
+        let descending = SearchRequest { sort: 2, ..request("") };
+        assert_eq!(names(&search(&loaded(), &descending)), ["Costa", "Alves", "Vieira"]);
+        let ascending = SearchRequest { sort: 2, descending: false, ..request("") };
+        assert_eq!(names(&search(&loaded(), &ascending)), ["Vieira", "Alves", "Costa"]);
+    }
+
+    #[test]
+    fn sorts_by_name() {
+        let by_name = SearchRequest { sort: SORT_BY_NAME, descending: false, ..request("") };
+        assert_eq!(names(&search(&loaded(), &by_name)), ["Alves", "Costa", "Vieira"]);
+    }
+
+    #[test]
+    fn reports_every_match_but_returns_a_limited_list() {
+        let many = LoadedPlayers {
+            path: String::new(),
+            modified: 0,
+            players: (0..MAX_RESULTS as u16 + 5).map(|i| sample("Silva", 200 - i, 50, 3)).collect(),
+        };
+        let result = search(&many, &request("silva"));
+        assert_eq!(result.total, MAX_RESULTS + 5);
+        assert_eq!(result.players.len(), MAX_RESULTS);
+        assert_eq!(result.players[0].current_ability, 200);
+    }
+
+    #[test]
+    fn reads_the_last_saved_game() {
+        let xml = "<record>\n\t<string id=\"value\" value=\"Bruno &amp; Co (v02)\"/>\n</record>\n";
+        assert_eq!(parse_saved_name(xml).as_deref(), Some("Bruno & Co (v02)"));
+        assert_eq!(parse_saved_name("<record/>"), None);
+    }
+
+    #[test]
+    fn labels_each_kind_of_save() {
+        assert_eq!(save_kind("Benfica", Some("Benfica")), "latest");
+        assert_eq!(save_kind("Auto Save (v02)", None), "auto");
+        assert_eq!(save_kind("last save overwrite backup", None), "backup");
+        assert_eq!(save_kind("Benfica", None), "save");
+    }
+
     #[test]
     fn folds_accents_and_case() {
         assert_eq!(fold("João Félix"), "joao felix");
@@ -327,9 +540,26 @@ mod tests {
         println!("load: {:?}", started.elapsed());
         for query in ["", "a", "silva", "joao felix", "otamendi"] {
             let started = std::time::Instant::now();
-            let results = search(&loaded, query).len();
+            let results = search(&loaded, &request(query)).total;
             println!("search {query:?}: {results} in {:?}", started.elapsed());
         }
+        let filtered = SearchRequest {
+            positions: vec![12],
+            conditions: vec![
+                ConditionRequest { stat: 2, at_least: true, value: 15 },
+                ConditionRequest { stat: 38, at_least: true, value: 14 },
+                ConditionRequest { stat: 48, at_least: false, value: 8 },
+            ],
+            sort: 2,
+            ..request("")
+        };
+        let started = std::time::Instant::now();
+        let result = search(&loaded, &filtered);
+        println!("filtered: {} in {:?}", result.total, started.elapsed());
+        println!("top: {:?}", result.players.iter().take(5).map(|p| &p.name).collect::<Vec<_>>());
+        let by_name = SearchRequest { sort: SORT_BY_NAME, descending: false, ..request("") };
+        let started = std::time::Instant::now();
+        println!("by name: {} in {:?}", search(&loaded, &by_name).total, started.elapsed());
     }
 
     #[test]

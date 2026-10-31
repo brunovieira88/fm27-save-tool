@@ -1,8 +1,23 @@
 const TEXT = {
   pt: {
     search: "Pesquisar jogadores",
-    change: "Trocar save",
-    choose: "Escolher save",
+    filters: "Filtros",
+    addCondition: "Adicionar atributo",
+    sortBy: "Ordenar por",
+    highFirst: "Maior primeiro",
+    lowFirst: "Menor primeiro",
+    clear: "Limpar",
+    remove: "Remover",
+    value: "Valor",
+    atLeast: "Pelo menos",
+    atMost: "No máximo",
+    general: "Geral",
+    stats: { current: "Capacidade atual", potential: "Potencial", birth: "Ano de nascimento", name: "Nome" },
+    count: (shown, total) => (total > shown ? `${shown} de ${total.toLocaleString("pt-PT")} jogadores` : `${total.toLocaleString("pt-PT")} jogadores`),
+    otherFile: "Outro ficheiro…",
+    chooseSave: "Escolher save…",
+    kinds: { latest: "último", auto: "automático", backup: "cópia de segurança" },
+    unrecognised: "não reconhecido",
     create: "Mostrar atributos",
     creating: "A criar cópia…",
     loading: "A ler jogadores…",
@@ -27,8 +42,23 @@ const TEXT = {
   },
   en: {
     search: "Search players",
-    change: "Change save",
-    choose: "Choose save",
+    filters: "Filters",
+    addCondition: "Add attribute",
+    sortBy: "Sort by",
+    highFirst: "Highest first",
+    lowFirst: "Lowest first",
+    clear: "Clear",
+    remove: "Remove",
+    value: "Value",
+    atLeast: "At least",
+    atMost: "At most",
+    general: "General",
+    stats: { current: "Current ability", potential: "Potential", birth: "Birth year", name: "Name" },
+    count: (shown, total) => (total > shown ? `${shown} of ${total.toLocaleString("en-GB")} players` : `${total.toLocaleString("en-GB")} players`),
+    otherFile: "Other file…",
+    chooseSave: "Choose save…",
+    kinds: { latest: "latest", auto: "autosave", backup: "backup" },
+    unrecognised: "not recognised",
     create: "Show attributes",
     creating: "Creating copy…",
     loading: "Reading players…",
@@ -66,14 +96,32 @@ const GROUPS = {
   feet: [24, 25],
 };
 
+const STAT_PERSONALITY = 54;
+const STAT_CURRENT = 62;
+const STAT_POTENTIAL = 63;
+const STAT_BIRTH = 64;
+const STAT_NAME = 65;
+const SWEEPER_POSITION = 1;
+const DEFAULT_CONDITION_VALUE = 15;
+const PICK_FILE = "pick-file";
+const GOALKEEPER_ONLY = [11, 12, 13, 14, 15, 16, 19, 21, 31, 32, 33];
+
 const lang = navigator.language.toLowerCase().startsWith("pt") ? "pt" : "en";
 const text = TEXT[lang];
 const { invoke } = window.__TAURI__.core;
 const el = (id) => document.getElementById(id);
+const dateFormat = new Intl.DateTimeFormat(navigator.language, { dateStyle: "short", timeStyle: "short" });
 
 let save = null;
+let saves = [];
+let pickedSaves = [];
+let busy = false;
 let searchFrame = 0;
 let searchTurn = 0;
+let positions = new Set();
+let conditions = [];
+let sortStat = STAT_CURRENT;
+let descending = true;
 
 function make(tag, content, className) {
   const node = document.createElement(tag);
@@ -131,19 +179,201 @@ function selectRow(row, player) {
   showPlayer(player);
 }
 
+function statValue(player, stat) {
+  if (stat === STAT_NAME) return player.currentAbility;
+  if (stat === STAT_POTENTIAL) return player.potentialAbility;
+  if (stat === STAT_BIRTH) return player.birthYear;
+  if (stat >= STAT_CURRENT) return player.currentAbility;
+  if (stat >= STAT_PERSONALITY) return player.personality[stat - STAT_PERSONALITY];
+  return Math.round(player.attributes[stat] / ATTRIBUTE_SCALE);
+}
+
+function rowValue(player) {
+  return statValue(player, sortStat);
+}
+
 function playerRow(player) {
   const row = make("button", undefined, "row");
   row.type = "button";
-  row.append(make("span", player.name), make("span", player.currentAbility));
+  row.append(make("span", player.name), make("span", rowValue(player)));
   row.addEventListener("click", () => selectRow(row, player));
   return row;
 }
 
+function searchRequest() {
+  return {
+    query: el("search").value,
+    positions: [...positions],
+    conditions: conditions
+      .filter((condition) => condition.value !== "" && Number.isFinite(Number(condition.value)))
+      .map(({ stat, atLeast, value }) => ({ stat, atLeast, value: Number(value) })),
+    sort: sortStat,
+    descending,
+  };
+}
+
+function filterCount() {
+  return positions.size + conditions.length;
+}
+
+function queueSearch() {
+  cancelAnimationFrame(searchFrame);
+  searchFrame = requestAnimationFrame(() => search().catch(fail));
+}
+
+function filtersChanged() {
+  const count = filterCount();
+  el("filters-toggle").textContent = count ? `${text.filters} (${count})` : text.filters;
+  queueSearch();
+}
+
+function statOptions(includeName) {
+  const general = [
+    [STAT_CURRENT, text.stats.current],
+    [STAT_POTENTIAL, text.stats.potential],
+    [STAT_BIRTH, text.stats.birth],
+  ];
+  if (includeName) general.push([STAT_NAME, text.stats.name]);
+  const fromAttributes = (indexes) => indexes.map((i) => [i, text.attributes[i]]);
+  const named = (stats) => [...stats].sort((a, b) => a[1].localeCompare(b[1], lang));
+  const sections = [
+    [text.general, general],
+    [text.groups.technical, named(fromAttributes(GROUPS.technical))],
+    [text.groups.goalkeeping, named(fromAttributes(GOALKEEPER_ONLY))],
+    [text.groups.mental, named(fromAttributes(GROUPS.mental))],
+    [text.groups.physical, named(fromAttributes(GROUPS.physical))],
+    [text.groups.feet, named(fromAttributes(GROUPS.feet))],
+    [text.groups.hidden, named(fromAttributes(GROUPS.hidden))],
+    [text.groups.personality, named(text.personality.map((label, i) => [STAT_PERSONALITY + i, label]))],
+  ];
+  return sections.map(([label, stats]) => {
+    const section = document.createElement("optgroup");
+    section.label = label;
+    section.append(...stats.map(([value, name]) => new Option(name, value)));
+    return section;
+  });
+}
+
+function conditionRow(condition) {
+  const row = make("div", undefined, "condition");
+  const stat = document.createElement("select");
+  stat.setAttribute("aria-label", text.addCondition);
+  stat.append(...statOptions(false));
+  stat.value = condition.stat;
+  stat.addEventListener("change", () => {
+    condition.stat = Number(stat.value);
+    queueSearch();
+  });
+
+  const comparison = document.createElement("select");
+  comparison.append(new Option("≥", "min"), new Option("≤", "max"));
+  comparison.title = text.atLeast;
+  comparison.setAttribute("aria-label", text.atLeast);
+  comparison.addEventListener("change", () => {
+    condition.atLeast = comparison.value === "min";
+    comparison.title = condition.atLeast ? text.atLeast : text.atMost;
+    queueSearch();
+  });
+
+  const value = document.createElement("input");
+  value.type = "number";
+  value.value = condition.value;
+  value.setAttribute("aria-label", text.value);
+  value.addEventListener("input", () => {
+    condition.value = value.value;
+    queueSearch();
+  });
+
+  const remove = make("button", text.remove, "link");
+  remove.type = "button";
+  remove.addEventListener("click", () => {
+    conditions = conditions.filter((item) => item !== condition);
+    row.remove();
+    filtersChanged();
+  });
+
+  row.append(stat, comparison, value, remove);
+  return row;
+}
+
+function addCondition() {
+  const condition = { stat: 2, atLeast: true, value: DEFAULT_CONDITION_VALUE };
+  conditions.push(condition);
+  el("conditions").append(conditionRow(condition));
+  filtersChanged();
+}
+
+function showDirection() {
+  el("direction").textContent = descending ? text.highFirst : text.lowFirst;
+}
+
+function clearFilters() {
+  positions = new Set();
+  conditions = [];
+  sortStat = STAT_CURRENT;
+  descending = true;
+  el("conditions").replaceChildren();
+  el("sort").value = sortStat;
+  document.querySelectorAll(".chip").forEach((chip) => chip.setAttribute("aria-pressed", "false"));
+  showDirection();
+  filtersChanged();
+}
+
+function positionChip(label, index) {
+  const chip = make("button", label, "chip");
+  chip.type = "button";
+  chip.setAttribute("aria-pressed", "false");
+  chip.addEventListener("click", () => {
+    if (positions.has(index)) positions.delete(index);
+    else positions.add(index);
+    chip.setAttribute("aria-pressed", String(positions.has(index)));
+    filtersChanged();
+  });
+  return chip;
+}
+
+function setUpFilters() {
+  el("filters-toggle").textContent = text.filters;
+  el("add-condition").textContent = text.addCondition;
+  el("sort-label").textContent = text.sortBy;
+  el("clear").textContent = text.clear;
+  showDirection();
+  el("positions").append(
+    ...text.positions
+      .map((label, index) => [label, index])
+      .filter(([, index]) => index !== SWEEPER_POSITION)
+      .map(([label, index]) => positionChip(label, index))
+  );
+  el("sort").append(...statOptions(true));
+  el("sort").value = sortStat;
+
+  el("filters-toggle").addEventListener("click", () => {
+    const open = el("filters").hidden;
+    el("filters").hidden = !open;
+    el("filters-toggle").setAttribute("aria-expanded", String(open));
+  });
+  el("add-condition").addEventListener("click", addCondition);
+  el("clear").addEventListener("click", clearFilters);
+  el("sort").addEventListener("change", () => {
+    sortStat = Number(el("sort").value);
+    descending = sortStat !== STAT_NAME;
+    showDirection();
+    queueSearch();
+  });
+  el("direction").addEventListener("click", () => {
+    descending = !descending;
+    showDirection();
+    queueSearch();
+  });
+}
+
 async function search() {
   const turn = ++searchTurn;
-  const players = await invoke("search_players", { query: el("search").value });
+  const { total, players } = await invoke("search_players", { request: searchRequest() });
   if (turn !== searchTurn) return;
   const rows = players.map(playerRow);
+  el("count").textContent = text.count(players.length, total);
+  el("count").hidden = filterCount() === 0 && !el("search").value;
   el("results").replaceChildren(...rows);
   el("results").scrollTop = 0;
   if (rows.length) selectRow(rows[0], players[0]);
@@ -155,16 +385,32 @@ function notify(message) {
   el("status").hidden = !message;
 }
 
+function saveLabel(item) {
+  const date = dateFormat.format(new Date(item.modifiedMs));
+  const tag = item.state === "unknown" ? text.unrecognised : text.kinds[item.kind];
+  return tag ? `${item.name} (${tag}), ${date}` : `${item.name}, ${date}`;
+}
+
+function showSaves() {
+  const options = saves.map((item) => {
+    const option = new Option(saveLabel(item), item.path);
+    option.disabled = item.state === "unknown";
+    return option;
+  });
+  const pick = new Option(saves.length ? text.otherFile : text.chooseSave, PICK_FILE);
+  el("save").replaceChildren(...options, pick);
+  el("save").value = save ? save.path : PICK_FILE;
+}
+
 function showSave() {
-  invoke("show_save_name", { name: save.name }).catch(() => {});
   notify(save.state === "hidden" && !save.versionTested ? text.untested : null);
-  el("change").textContent = text.change;
   el("create").hidden = save.state !== "hidden";
   el("create").textContent = text.create;
 }
 
 async function openSave(next) {
   save = next;
+  showSaves();
   showSave();
   el("detail").replaceChildren(make("p", text.loading, "meta"));
   await invoke("load_players", { path: save.path });
@@ -175,11 +421,45 @@ function fail(error) {
   notify(errorMessage(error));
 }
 
-async function changeSave() {
+function addPicked(next) {
+  pickedSaves = [next, ...pickedSaves.filter((item) => item.path !== next.path)];
+}
+
+function mergeSaves(found) {
+  const extra = pickedSaves.filter((item) => !found.some((other) => other.path === item.path));
+  saves = [...found, ...extra];
+}
+
+async function refreshSaves() {
+  if (busy) return;
+  mergeSaves(await invoke("list_saves"));
+  const current = saves.find((item) => save && item.path === save.path);
+  const fallback = saves.find((item) => item.state !== "unknown");
+  if (current && current.modifiedMs === save.modifiedMs) {
+    save = current;
+    showSaves();
+    showSave();
+  } else if (current || fallback) {
+    await openSave(current ?? fallback);
+  } else {
+    showSaves();
+  }
+}
+
+async function pickSave() {
   const next = await invoke("pick_save");
+  showSaves();
   if (!next) return;
-  if (next.error) fail({ code: next.error });
-  else await openSave(next);
+  if (next.error) return fail({ code: next.error });
+  addPicked(next);
+  mergeSaves(saves.filter((item) => item.path !== next.path));
+  await openSave(next);
+}
+
+async function saveChosen() {
+  if (el("save").value === PICK_FILE) return pickSave();
+  const next = saves.find((item) => item.path === el("save").value);
+  if (next) await openSave(next);
 }
 
 async function createCopy() {
@@ -187,14 +467,19 @@ async function createCopy() {
     notify(text.gameOpen);
     return;
   }
+  busy = true;
   el("create").disabled = true;
   el("create").textContent = text.creating;
   try {
-    await openSave(await invoke("create_visible", { path: save.path, lang }));
+    const created = await invoke("create_visible", { path: save.path, lang });
+    busy = false;
+    mergeSaves(await invoke("list_saves"));
+    await openSave(saves.find((item) => item.path === created.path) ?? created);
   } catch (error) {
     el("create").textContent = text.create;
     fail(error);
   }
+  busy = false;
   el("create").disabled = false;
 }
 
@@ -202,20 +487,17 @@ async function start() {
   document.documentElement.lang = lang;
   el("search").placeholder = text.search;
   el("search").setAttribute("aria-label", text.search);
-  el("change").textContent = text.choose;
+  el("save").setAttribute("aria-label", text.chooseSave);
   notify(text.noSave);
 
-  el("change").addEventListener("click", () => changeSave().catch(fail));
+  el("save").addEventListener("change", () => saveChosen().catch(fail));
+  window.addEventListener("focus", () => refreshSaves().catch(fail));
   el("create").addEventListener("click", createCopy);
-  el("search").addEventListener("input", () => {
-    cancelAnimationFrame(searchFrame);
-    searchFrame = requestAnimationFrame(() => search().catch(fail));
-  });
+  el("search").addEventListener("input", queueSearch);
+  setUpFilters();
   el("search").focus();
 
-  const saves = await invoke("list_saves");
-  const latest = saves.find((item) => item.state !== "unknown");
-  if (latest) await openSave(latest);
+  await refreshSaves();
 }
 
 start().catch(fail);

@@ -9,12 +9,26 @@
 <body>
   <header>
     <input id="search" type="search" autocomplete="off" spellcheck="false">
-    <button id="change" type="button" class="link"></button>
+    <button id="filters-toggle" type="button" class="link" aria-expanded="false"></button>
+    <select id="save"></select>
     <button id="create" type="button" class="primary" hidden></button>
   </header>
   <p id="status" role="status" hidden></p>
+  <section id="filters" hidden>
+    <div id="positions"></div>
+    <div id="conditions"></div>
+    <div class="filter-actions">
+      <button id="add-condition" type="button" class="link"></button>
+      <label class="sort"><span id="sort-label"></span><select id="sort"></select></label>
+      <button id="direction" type="button" class="link"></button>
+      <button id="clear" type="button" class="link"></button>
+    </div>
+  </section>
   <main>
-    <div id="results"></div>
+    <div class="list">
+      <p id="count" hidden></p>
+      <div id="results"></div>
+    </div>
     <article id="detail"></article>
   </main>
   <script src="app.js"></script>
