@@ -4,7 +4,8 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "install-app": "tauri build --target aarch64-apple-darwin --bundles app && rm -rf \"/Applications/FM27 Save Tool.app\" && ditto \"target/aarch64-apple-darwin/release/bundle/macos/FM27 Save Tool.app\" \"/Applications/FM27 Save Tool.app\" && rm -rf target/aarch64-apple-darwin/release/bundle"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

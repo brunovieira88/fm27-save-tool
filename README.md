@@ -36,6 +36,7 @@ npm install
 cargo test --workspace
 FM27_SAVE="/caminho/save.fm" cargo test -p fm_save --release -- --ignored --nocapture
 npm run dev
+npm run install-app
 ```
 
 Os scripts em `reference/` documentam o método original.
