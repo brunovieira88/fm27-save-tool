@@ -2,13 +2,17 @@ use crate::hex;
 use crate::memory::Memory;
 use crate::scan::{self, MAX_RESULTS, MAX_WRITE_LEN};
 
+/// Raised whenever the commands change, so the app can spot an old module
+/// still running inside a game that was opened before an update.
+pub const PROTOCOL_VERSION: u32 = 2;
+
 /// Handles one line and returns the reply:
 /// `PING`, `FIND <hex> <tolerance>`, `READ <address> <len>`,
 /// `NEAR <marker hex> <hex> <tolerance>`, `WRITE <address> <expected hex> <new hex>`.
 pub fn handle(memory: &impl Memory, line: &str) -> String {
     let parts: Vec<&str> = line.split_whitespace().collect();
     let reply = match parts.as_slice() {
-        ["PING"] => Some(format!("OK {}", std::process::id())),
+        ["PING"] => Some(format!("OK {} {PROTOCOL_VERSION}", std::process::id())),
         ["FIND", pattern, tolerance] => find(memory, pattern, tolerance),
         ["NEAR", marker, pattern, tolerance] => near(memory, marker, pattern, tolerance),
         ["READ", address, len] => read(memory, address, len),

@@ -470,14 +470,22 @@ fn learning_blocks(store: &PlayerStore) -> Vec<Vec<u8>> {
 #[serde(rename_all = "camelCase")]
 struct LiveStatus {
     connected: bool,
+    outdated: bool,
     game_running: bool,
 }
 
 #[tauri::command]
 async fn live_status() -> Result<LiveStatus, ApiError> {
-    spawn_blocking(|| LiveStatus { connected: live::is_connected(), game_running: game_is_running() })
-        .await
-        .map_err(|_| internal_error())
+    spawn_blocking(|| {
+        let connection = live::check_connection();
+        LiveStatus {
+            connected: connection.is_ok(),
+            outdated: connection == Err(LiveError::Outdated),
+            game_running: game_is_running(),
+        }
+    })
+    .await
+    .map_err(|_| internal_error())
 }
 
 #[tauri::command]

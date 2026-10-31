@@ -54,6 +54,7 @@ const TEXT = {
     personality: ["Adaptabilidade", "Ambição", "Lealdade", "Pressão", "Profissionalismo", "Desportivismo", "Temperamento", "Controvérsia"],
     errors: {
       live_not_connected: "O editor não está ligado. Abre o FM27 pelo botão.",
+      live_outdated: "Grava e fecha o FM27, e abre-o de novo pelo botão.",
       live_not_found: "Jogador não encontrado no jogo. Confirma se a carreira está carregada.",
       live_ambiguous: "Há mais do que um jogador parecido. Nada foi alterado.",
       live_changed: "Os valores mudaram no jogo. Nada foi alterado. Tenta outra vez.",
@@ -122,6 +123,7 @@ const TEXT = {
     personality: ["Adaptability", "Ambition", "Loyalty", "Pressure", "Professionalism", "Sportsmanship", "Temperament", "Controversy"],
     errors: {
       live_not_connected: "The editor is not connected. Open FM27 with the button.",
+      live_outdated: "Save and close FM27, then open it again with the button.",
       live_not_found: "Player not found in the game. Check that the career is loaded.",
       live_ambiguous: "More than one similar player found. Nothing was changed.",
       live_changed: "The values changed in the game. Nothing was changed. Try again.",
@@ -517,6 +519,7 @@ function showLive() {
 
 async function checkLive() {
   const status = await invoke("live_status");
+  if (status.outdated) fail({ code: "live_outdated" });
   if (status.connected !== liveConnected) {
     liveConnected = status.connected;
     showLive();

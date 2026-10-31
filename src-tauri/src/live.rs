@@ -5,6 +5,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use fm_live::protocol::PROTOCOL_VERSION;
 use fm_save::{ATTRIBUTE_COUNT, POSITION_COUNT};
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,7 @@ const MARKER_ALIGN: u64 = 8;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveError {
     NotConnected,
+    Outdated,
     NotFound,
     Ambiguous,
     Changed,
@@ -40,6 +42,7 @@ impl LiveError {
     pub fn code(self) -> &'static str {
         match self {
             Self::NotConnected => "live_not_connected",
+            Self::Outdated => "live_outdated",
             Self::NotFound => "live_not_found",
             Self::Ambiguous => "live_ambiguous",
             Self::Changed => "live_changed",
@@ -128,12 +131,24 @@ impl Client {
     }
 
     fn pid(&mut self) -> Result<String, LiveError> {
-        self.ask("PING")?.strip_prefix("OK ").map(str::to_string).ok_or(LiveError::NotConnected)
+        parse_ping(&self.ask("PING")?)
     }
 }
 
-pub fn is_connected() -> bool {
-    Client::connect().and_then(|mut client| client.pid()).is_ok()
+/// `OK <pid> <version>`. Modules from before versions existed send no version.
+fn parse_ping(reply: &str) -> Result<String, LiveError> {
+    let mut parts = reply.split_whitespace();
+    let (Some("OK"), Some(pid)) = (parts.next(), parts.next()) else {
+        return Err(LiveError::NotConnected);
+    };
+    match parts.next().and_then(|version| version.parse().ok()) {
+        Some(PROTOCOL_VERSION) => Ok(pid.to_string()),
+        _ => Err(LiveError::Outdated),
+    }
+}
+
+pub fn check_connection() -> Result<(), LiveError> {
+    Client::connect()?.pid().map(|_| ())
 }
 
 fn parse_address(text: &str) -> Option<u64> {
@@ -319,6 +334,15 @@ mod tests {
         assert!(!is_object_marker(&0x0100_0000_0000_0000u64.to_le_bytes()));
         assert!(!is_object_marker(&0u64.to_le_bytes()));
         assert!(!is_object_marker(&0x1_654f_cbb9u64.to_le_bytes()));
+    }
+
+    #[test]
+    fn accepts_only_the_current_module() {
+        let current = format!("OK 7324 {PROTOCOL_VERSION}");
+        assert_eq!(parse_ping(&current), Ok("7324".to_string()));
+        assert_eq!(parse_ping("OK 7324"), Err(LiveError::Outdated));
+        assert_eq!(parse_ping("OK 7324 0"), Err(LiveError::Outdated));
+        assert_eq!(parse_ping("ERR request"), Err(LiveError::NotConnected));
     }
 
     #[test]
