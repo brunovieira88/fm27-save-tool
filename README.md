@@ -22,6 +22,8 @@ A app não tem certificado pago, por isso o sistema mostra um aviso.
 
 ## Estado
 
+Projeto de uso pessoal, não destinado a publicação.
+
 - **macOS:** núcleo testado com saves reais do FM27 27.0.0+2486695.
 - **Windows:** ainda não testado com um save real.
 
