@@ -1,0 +1,6 @@
+target/
+node_modules/
+dist/
+*.fm
+.DS_Store
+src-tauri/gen/

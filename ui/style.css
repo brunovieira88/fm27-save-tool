@@ -1,0 +1,159 @@
+:root {
+  --pitch: #14523f;
+  --pitch-deep: #0e3f30;
+  --chalk: #f3f6ef;
+  --chalk-soft: #c9dbcf;
+  --line: #3d7e68;
+  --card: #f5c518;
+  --card-ink: #1c1a0a;
+  --condensed: "Bahnschrift Condensed", "Bahnschrift", "DIN Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif;
+  --body: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body { height: 100%; margin: 0; }
+
+body {
+  background: var(--pitch);
+  color: var(--chalk);
+  font: 15px/1.5 var(--body);
+  overflow-x: hidden;
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 640px;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 32px 24px 16px;
+}
+
+header { position: relative; min-height: 118px; padding-right: 150px; }
+
+.pitch {
+  position: fixed;
+  top: -92px;
+  right: -92px;
+  width: 300px;
+  height: 300px;
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2.5;
+  pointer-events: none;
+}
+
+.pitch .spot { fill: var(--line); stroke: none; }
+
+h1 {
+  margin: 0 0 6px;
+  font: 700 46px/1 var(--condensed);
+  letter-spacing: .01em;
+}
+
+h2 { margin: 0 0 4px; font: 600 15px/1.4 var(--body); color: var(--chalk-soft); }
+
+header p { position: relative; margin: 0; max-width: 42ch; }
+
+section { position: relative; flex: 1 1 auto; min-height: 120px; }
+
+.saves { border-top: 1px solid var(--line); }
+
+.save {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: center;
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.save.locked { cursor: default; color: var(--chalk-soft); }
+
+.save input { grid-row: span 2; width: 16px; height: 16px; margin: 0; accent-color: var(--card); }
+
+.save-name { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+
+.save-date { grid-column: 2; color: var(--chalk-soft); font-size: 13px; }
+
+.save-state {
+  display: inline-flex;
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.save-state i { width: 22px; height: 14px; border: 1.5px solid var(--chalk); }
+
+.state-hidden i {
+  background: repeating-linear-gradient(135deg, var(--chalk) 0 2px, transparent 2px 5px);
+}
+
+.state-visible i { background: var(--chalk); }
+
+.state-unknown i { border-style: dashed; border-color: var(--chalk-soft); }
+
+.notice {
+  position: relative;
+  margin: 0;
+  padding: 9px 12px;
+  border-left: 4px solid var(--card);
+  background: var(--pitch-deep);
+}
+
+.muted { margin: 12px 0 0; color: var(--chalk-soft); }
+
+.actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+
+button { min-height: 42px; padding: 0 18px; font: 600 15px/1 var(--body); cursor: pointer; }
+
+.primary { border: 0; background: var(--card); color: var(--card-ink); }
+
+.primary:disabled { background: var(--line); color: var(--chalk-soft); cursor: not-allowed; }
+
+.secondary { border: 1.5px solid var(--chalk-soft); background: transparent; color: var(--chalk); }
+
+.primary:not(:disabled):hover { background: #ffd83d; }
+
+.secondary:hover { background: var(--pitch-deep); }
+
+button:focus-visible, .save input:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+
+.result {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--chalk);
+  color: var(--pitch-deep);
+}
+
+.result p { min-width: 0; margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+.result .secondary { flex: none; border-color: var(--pitch-deep); color: var(--pitch-deep); }
+
+.result .secondary:hover { background: #dfe8dd; }
+
+.result.failed { border-left: 4px solid var(--card); }
+
+footer { margin-top: auto; color: var(--chalk-soft); font-size: 12px; }
+
+@media (max-width: 560px) {
+  header { padding-right: 0; }
+  .pitch { opacity: .45; }
+  .save { grid-template-columns: 20px minmax(0, 1fr); }
+  .save-state { grid-column: 2; grid-row: auto; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pitch { animation: draw .7s ease-out both; }
+  @keyframes draw { from { opacity: 0; transform: rotate(-8deg); } }
+}

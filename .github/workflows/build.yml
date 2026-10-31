@@ -1,0 +1,41 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            args: --target universal-apple-darwin --bundles dmg
+            artifact: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          - os: windows-latest
+            args: --bundles nsis
+            artifact: target/release/bundle/nsis/*.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add Intel target
+        if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin
+      - run: npm ci
+      - name: Test
+        run: cargo test --workspace
+      - name: Build
+        run: npx tauri build ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm27-save-tool-${{ runner.os }}
+          path: ${{ matrix.artifact }}
+          if-no-files-found: error

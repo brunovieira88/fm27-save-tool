@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pt">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FM27 Save Tool</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <svg class="pitch" viewBox="0 0 300 300" aria-hidden="true">
+        <circle cx="150" cy="150" r="118"/>
+        <circle class="spot" cx="150" cy="150" r="7"/>
+        <path d="M150 -40V340"/>
+      </svg>
+      <h1>FM27 Save Tool</h1>
+      <p id="intro"></p>
+    </header>
+
+    <p id="game-warning" class="notice" role="status" hidden></p>
+
+    <section aria-labelledby="saves-title">
+      <h2 id="saves-title"></h2>
+      <p id="empty" class="muted" hidden></p>
+      <div id="saves" class="saves"></div>
+    </section>
+
+    <p id="version-warning" class="notice" role="status" hidden></p>
+
+    <div class="actions">
+      <button id="pick" type="button" class="secondary"></button>
+      <button id="create" type="button" class="primary" disabled></button>
+    </div>
+
+    <div id="result" class="result" role="status" hidden>
+      <p id="result-text"></p>
+      <button id="reveal" type="button" class="secondary" hidden></button>
+    </div>
+
+    <footer id="disclaimer"></footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
