@@ -25,7 +25,7 @@ const AUTO_SAVE_NAME: &str = "auto save";
 const BACKUP_SAVE_NAME: &str = "last save overwrite backup";
 const GAME_MARKER: &str = "football manager 27";
 const WINDOWS_GAME_EXE: &str = "fm.exe";
-const MAX_RESULTS: usize = 100;
+const PAGE_SIZE: usize = 50;
 /// Sort key that follows the interface's stat numbering after the stats.
 const SORT_BY_NAME: usize = STAT_BIRTH_YEAR + 1;
 
@@ -272,6 +272,7 @@ struct SearchRequest {
     conditions: Vec<ConditionRequest>,
     sort: usize,
     descending: bool,
+    offset: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -319,12 +320,17 @@ fn search(loaded: &LoadedPlayers, request: &SearchRequest) -> SearchResult {
 
     let total = hits.len();
     let order = |a: &Hit, b: &Hit| compare_hits(a, b, request, loaded);
-    if total > MAX_RESULTS {
-        hits.select_nth_unstable_by(MAX_RESULTS - 1, order);
-        hits.truncate(MAX_RESULTS);
+    let page_end = request.offset.saturating_add(PAGE_SIZE);
+    if total > page_end {
+        hits.select_nth_unstable_by(page_end - 1, order);
+        hits.truncate(page_end);
     }
     hits.sort_unstable_by(order);
-    let players = hits.iter().map(|&(_, index)| (&loaded.players[index].1).into()).collect();
+    let players = hits
+        .iter()
+        .skip(request.offset)
+        .map(|&(_, index)| (&loaded.players[index].1).into())
+        .collect();
     SearchResult { total, players }
 }
 
@@ -438,6 +444,7 @@ mod tests {
             conditions: Vec::new(),
             sort: STAT_CURRENT_ABILITY,
             descending: true,
+            offset: 0,
         }
     }
 
@@ -503,12 +510,26 @@ mod tests {
         let many = LoadedPlayers {
             path: String::new(),
             modified: 0,
-            players: (0..MAX_RESULTS as u16 + 5).map(|i| sample("Silva", 200 - i, 50, 3)).collect(),
+            players: (0..PAGE_SIZE as u16 + 5).map(|i| sample("Silva", 200 - i, 50, 3)).collect(),
         };
-        let result = search(&many, &request("silva"));
-        assert_eq!(result.total, MAX_RESULTS + 5);
-        assert_eq!(result.players.len(), MAX_RESULTS);
-        assert_eq!(result.players[0].current_ability, 200);
+        let first = search(&many, &request("silva"));
+        assert_eq!(first.total, PAGE_SIZE + 5);
+        assert_eq!(first.players.len(), PAGE_SIZE);
+        assert_eq!(first.players[0].current_ability, 200);
+
+        let next = SearchRequest { offset: PAGE_SIZE, ..request("silva") };
+        let second = search(&many, &next);
+        assert_eq!(second.total, PAGE_SIZE + 5);
+        assert_eq!(second.players.len(), 5);
+        assert_eq!(second.players[0].current_ability, 200 - PAGE_SIZE as u16);
+    }
+
+    #[test]
+    fn returns_nothing_past_the_last_page() {
+        let past = SearchRequest { offset: 500, ..request("") };
+        let result = search(&loaded(), &past);
+        assert_eq!(result.total, 3);
+        assert!(result.players.is_empty());
     }
 
     #[test]

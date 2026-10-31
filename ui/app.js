@@ -2,6 +2,7 @@ const TEXT = {
   pt: {
     search: "Pesquisar jogadores",
     filters: "Filtros",
+    more: "Carregar mais",
     addCondition: "Adicionar atributo",
     sortBy: "Ordenar por",
     highFirst: "Maior primeiro",
@@ -43,6 +44,7 @@ const TEXT = {
   en: {
     search: "Search players",
     filters: "Filters",
+    more: "Load more",
     addCondition: "Add attribute",
     sortBy: "Sort by",
     highFirst: "Highest first",
@@ -118,6 +120,7 @@ let pickedSaves = [];
 let busy = false;
 let searchFrame = 0;
 let searchTurn = 0;
+let shownPlayers = 0;
 let positions = new Set();
 let conditions = [];
 let sortStat = STAT_CURRENT;
@@ -200,8 +203,9 @@ function playerRow(player) {
   return row;
 }
 
-function searchRequest() {
+function searchRequest(offset) {
   return {
+    offset,
     query: el("search").value,
     positions: [...positions],
     conditions: conditions
@@ -367,17 +371,37 @@ function setUpFilters() {
   });
 }
 
+function showCount(total) {
+  el("count").textContent = text.count(shownPlayers, total);
+  el("count").hidden = filterCount() === 0 && !el("search").value;
+  el("more").hidden = shownPlayers >= total;
+}
+
 async function search() {
   const turn = ++searchTurn;
-  const { total, players } = await invoke("search_players", { request: searchRequest() });
+  const { total, players } = await invoke("search_players", { request: searchRequest(0) });
   if (turn !== searchTurn) return;
   const rows = players.map(playerRow);
-  el("count").textContent = text.count(players.length, total);
-  el("count").hidden = filterCount() === 0 && !el("search").value;
-  el("results").replaceChildren(...rows);
+  shownPlayers = players.length;
+  el("rows").replaceChildren(...rows);
   el("results").scrollTop = 0;
+  showCount(total);
   if (rows.length) selectRow(rows[0], players[0]);
   else el("detail").replaceChildren(make("p", text.noPlayers, "meta"));
+}
+
+async function loadMore() {
+  const turn = ++searchTurn;
+  el("more").disabled = true;
+  try {
+    const { total, players } = await invoke("search_players", { request: searchRequest(shownPlayers) });
+    if (turn !== searchTurn) return;
+    el("rows").append(...players.map(playerRow));
+    shownPlayers += players.length;
+    showCount(total);
+  } finally {
+    el("more").disabled = false;
+  }
 }
 
 function notify(message) {
@@ -494,6 +518,8 @@ async function start() {
   window.addEventListener("focus", () => refreshSaves().catch(fail));
   el("create").addEventListener("click", createCopy);
   el("search").addEventListener("input", queueSearch);
+  el("more").textContent = text.more;
+  el("more").addEventListener("click", () => loadMore().catch(fail));
   setUpFilters();
   el("search").focus();
 
