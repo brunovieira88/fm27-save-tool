@@ -13,5 +13,4 @@ serde = { version = "1", features = ["derive"] }
 sysinfo = "0.37"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
 unicode-normalization = "0.1"

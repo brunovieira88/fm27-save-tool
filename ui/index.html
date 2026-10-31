@@ -7,56 +7,18 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <header>
+    <input id="search" type="search" autocomplete="off" spellcheck="false">
+  </header>
   <main>
-    <header>
-      <svg class="pitch" viewBox="0 0 300 300" aria-hidden="true">
-        <circle cx="150" cy="150" r="118"/>
-        <circle class="spot" cx="150" cy="150" r="7"/>
-        <path d="M150 -40V340"/>
-      </svg>
-      <h1>FM27 Save Tool</h1>
-      <p id="intro"></p>
-    </header>
-
-    <nav class="tabs" aria-label="Secções">
-      <button id="tab-saves" type="button" class="tab" aria-pressed="true"></button>
-      <button id="tab-players" type="button" class="tab" aria-pressed="false"></button>
-    </nav>
-
-    <div id="view-saves" class="view">
-    <p id="game-warning" class="notice" role="status" hidden></p>
-
-    <section aria-labelledby="saves-title">
-      <h2 id="saves-title"></h2>
-      <p id="empty" class="muted" hidden></p>
-      <div id="saves" class="saves"></div>
-    </section>
-
-    <p id="version-warning" class="notice" role="status" hidden></p>
-
-    <div class="actions">
-      <button id="pick" type="button" class="secondary"></button>
-      <button id="create" type="button" class="primary" disabled></button>
-    </div>
-
-    <div id="result" class="result" role="status" hidden>
-      <p id="result-text"></p>
-      <button id="reveal" type="button" class="secondary" hidden></button>
-    </div>
-    </div>
-
-    <div id="view-players" class="view" hidden>
-      <p id="players-source" class="muted"></p>
-      <input id="player-search" class="search" type="search" autocomplete="off" spellcheck="false">
-      <p id="players-status" class="muted" role="status" hidden></p>
-      <div class="players">
-        <div id="player-results" class="player-results"></div>
-        <article id="player-detail" class="player-detail" hidden></article>
-      </div>
-    </div>
-
-    <footer id="disclaimer"></footer>
+    <div id="results"></div>
+    <article id="detail"></article>
   </main>
+  <footer>
+    <span id="status"></span>
+    <button id="change" type="button" class="link"></button>
+    <button id="create" type="button" class="primary" hidden></button>
+  </footer>
   <script src="app.js"></script>
 </body>
 </html>

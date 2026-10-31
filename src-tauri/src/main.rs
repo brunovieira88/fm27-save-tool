@@ -11,7 +11,6 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_opener::OpenerExt;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
@@ -19,7 +18,7 @@ const GAME_FOLDER: &str = "Sports Interactive/Football Manager 27";
 const SAVE_FOLDERS: &[&str] = &["cloud/games", "games"];
 const GAME_MARKER: &str = "football manager 27";
 const WINDOWS_GAME_EXE: &str = "fm.exe";
-const MAX_RESULTS: usize = 100;
+const MAX_RESULTS: usize = 60;
 
 #[derive(Debug, Serialize)]
 struct ApiError {
@@ -219,11 +218,18 @@ async fn load_players(path: String, store: State<'_, PlayerStore>) -> Result<usi
     Ok(count)
 }
 
+/// Runs off the main thread so typing never waits for a search.
 #[tauri::command]
-fn search_players(query: String, store: State<'_, PlayerStore>) -> Vec<PlayerView> {
-    store
-        .current()
-        .map_or_else(Vec::new, |loaded| search(&loaded, &query))
+async fn search_players(
+    query: String,
+    store: State<'_, PlayerStore>,
+) -> Result<Vec<PlayerView>, ApiError> {
+    let Some(loaded) = store.current() else {
+        return Ok(Vec::new());
+    };
+    spawn_blocking(move || search(&loaded, &query))
+        .await
+        .map_err(|_| internal_error())
 }
 
 #[tauri::command]
@@ -260,24 +266,15 @@ async fn create_visible(path: String, lang: String) -> Result<SaveInfo, ApiError
     .map_err(|_| internal_error())?
 }
 
-#[tauri::command]
-fn show_in_folder(app: AppHandle, path: String) -> Result<(), ApiError> {
-    app.opener()
-        .reveal_item_in_dir(path)
-        .map_err(|_| internal_error())
-}
-
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .manage(PlayerStore::default())
         .invoke_handler(tauri::generate_handler![
             list_saves,
             game_running,
             pick_save,
             create_visible,
-            show_in_folder,
             load_players,
             search_players
         ])
@@ -312,6 +309,20 @@ mod tests {
     #[test]
     fn folds_accents_and_case() {
         assert_eq!(fold("João Félix"), "joao felix");
+    }
+
+    /// Runs against a real save: FM27_SAVE=/path/save.fm cargo test -- --ignored
+    #[test]
+    #[ignore = "needs a real save in FM27_SAVE"]
+    fn measures_load_and_search() {
+        let started = std::time::Instant::now();
+        let loaded = load_from_save(std::env::var("FM27_SAVE").unwrap()).unwrap();
+        println!("load: {:?}", started.elapsed());
+        for query in ["", "a", "silva", "joao felix", "otamendi"] {
+            let started = std::time::Instant::now();
+            let results = search(&loaded, query).len();
+            println!("search {query:?}: {results} in {:?}", started.elapsed());
+        }
     }
 
     #[test]
