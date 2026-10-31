@@ -137,6 +137,8 @@ select { padding: 0 6px; }
 
 .title { display: flex; gap: 14px; align-items: baseline; justify-content: space-between; }
 
+.title-actions { display: flex; flex: none; gap: 14px; align-items: baseline; }
+
 .link:disabled { color: var(--secondary); }
 
 .edit-abilities { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-bottom: 18px; }

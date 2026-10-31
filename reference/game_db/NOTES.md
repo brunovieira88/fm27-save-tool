@@ -22,6 +22,8 @@ Conclusões obtidas a analisar só dados do save (build 27.0.0+2486695).
 - O objeto do jogador guarda os mesmos 69 bytes do save, antecedidos por um ponteiro fixo da sessão. As cópias das fotografias de jogo não têm esse ponteiro.
 - Capacidade e potencial são `u16` em +276 e +278 a partir das posições. O byte em +282 parece ser a capacidade máxima atingida.
 
+A ficha do jogador não mostra logo o valor escrito em memória: no teste feito pela app, só apareceu depois de avançar um dia. Depois disso, manteve-se e ficou no save gravado.
+
 ## Capacidade recomendada
 
 O jogo calcula-a por posição, com pesos por atributo. A app ajusta um modelo por grupo de posições aos jogadores do save, com custo extra acima de 16 e número de posições naturais. Erro médio de 1,8 pontos em jogadores fora do treino.

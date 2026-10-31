@@ -9,7 +9,12 @@ const TEXT = {
     edit: "Editar",
     apply: "Aplicar no jogo",
     applying: "A aplicar…",
-    applied: "Alterações aplicadas no jogo.",
+    applied: "Alterações aplicadas. Avança um dia para as veres no jogo.",
+    restoreOne: "Repor original",
+    restoreAll: (count) => `Repor todos (${count})`,
+    restoring: "A repor…",
+    restored: "Valores originais repostos. Avança um dia para os veres e grava outra vez.",
+    restoreFailed: (count) => (count === 1 ? "Um jogador não foi reposto, porque os valores mudaram no jogo." : `${count} jogadores não foram repostos, porque os valores mudaram no jogo.`),
     cancel: "Cancelar",
     locating: "A procurar o jogador no jogo…",
     recommended: (value) => `Recomendada: ${value}`,
@@ -60,6 +65,7 @@ const TEXT = {
       live_changed: "Os valores mudaram no jogo. Nada foi alterado. Tenta outra vez.",
       live_game_open: "Fecha o FM27 para o abrir com o editor.",
       live_not_installed: "Não foi possível encontrar o FM27 ou o módulo do editor.",
+      live_undo_failed: "Não foi possível guardar os valores originais. Nada foi alterado.",
       not_a_save: "Este ficheiro não é um save do FM27.",
       unknown_format: "Formato de save desconhecido.",
       corrupted: "Save danificado. Grava de novo no jogo.",
@@ -78,7 +84,12 @@ const TEXT = {
     edit: "Edit",
     apply: "Apply in game",
     applying: "Applying…",
-    applied: "Changes applied in the game.",
+    applied: "Changes applied. Advance one day to see them in the game.",
+    restoreOne: "Restore original",
+    restoreAll: (count) => `Restore all (${count})`,
+    restoring: "Restoring…",
+    restored: "Original values restored. Advance one day to see them, then save again.",
+    restoreFailed: (count) => (count === 1 ? "One player was not restored, because the values changed in the game." : `${count} players were not restored, because the values changed in the game.`),
     cancel: "Cancel",
     locating: "Finding the player in the game…",
     recommended: (value) => `Recommended: ${value}`,
@@ -129,6 +140,7 @@ const TEXT = {
       live_changed: "The values changed in the game. Nothing was changed. Try again.",
       live_game_open: "Close FM27 to open it with the editor.",
       live_not_installed: "FM27 or the editor module could not be found.",
+      live_undo_failed: "The original values could not be stored. Nothing was changed.",
       not_a_save: "This file is not an FM27 save.",
       unknown_format: "Unknown save format.",
       corrupted: "Damaged save. Save again in the game.",
@@ -192,6 +204,7 @@ let searchTurn = 0;
 let shownPlayers = 0;
 let clubs = [];
 let liveConnected = false;
+let changes = new Map();
 let currentPlayer = null;
 let editing = null;
 let recommendFrame = 0;
@@ -276,14 +289,27 @@ function playerFacts(player, positions) {
   return facts;
 }
 
+function playerKey(player) {
+  const { name, birthDate, nation, heightCm } = player;
+  return [name, birthDate.year, birthDate.day, nation, heightCm].join("|");
+}
+
+function titleButton(label, onClick) {
+  const button = make("button", label, "link");
+  button.type = "button";
+  button.addEventListener("click", onClick);
+  return button;
+}
+
 function playerTitle(player) {
   const title = make("div", undefined, "title");
   title.append(make("h1", player.name));
   if (liveConnected) {
-    const edit = make("button", text.edit, "link");
-    edit.type = "button";
-    edit.addEventListener("click", () => openEditor(player).catch(fail));
-    title.append(edit);
+    const actions = make("div", undefined, "title-actions");
+    const change = changes.get(playerKey(player));
+    if (change) actions.append(titleButton(text.restoreOne, () => restore(change.address).catch(fail)));
+    actions.append(titleButton(text.edit, () => openEditor(player).catch(fail)));
+    title.append(actions);
   }
   return title;
 }
@@ -481,7 +507,7 @@ function showEditor() {
 
 async function openEditor(player) {
   notify(text.locating);
-  const live = await invoke("live_locate", { positions: player.positions, attributes: player.attributes });
+  const live = await invoke("live_locate", { key: playerKey(player), positions: player.positions, attributes: player.attributes });
   notify(null);
   editing = {
     player,
@@ -503,6 +529,8 @@ async function applyEdit() {
   try {
     await invoke("live_apply", {
       edit: {
+        key: playerKey(player),
+        name: player.name,
         address: live.address,
         before: [...live.positions, ...live.attributes],
         after: [...editing.positions, ...attributes],
@@ -522,8 +550,45 @@ async function applyEdit() {
   player.currentAbility = editing.current;
   player.potentialAbility = editing.potential;
   editing = null;
+  await refreshChanges();
   showPlayer(player);
   notify(text.applied);
+}
+
+function showChanges() {
+  el("undo-all").textContent = text.restoreAll(changes.size);
+  el("undo-all").hidden = changes.size === 0;
+}
+
+async function refreshChanges() {
+  const list = liveConnected ? await invoke("live_changes") : [];
+  changes = new Map(list.map((change) => [change.key, change]));
+  showChanges();
+}
+
+function showRestored(restored) {
+  const shown = currentPlayer && restored.find((item) => item.key === playerKey(currentPlayer));
+  if (shown) {
+    currentPlayer.positions = shown.positions;
+    currentPlayer.attributes = shown.attributes;
+    currentPlayer.currentAbility = shown.currentAbility;
+    currentPlayer.potentialAbility = shown.potentialAbility;
+  }
+  if (shown || !editing) editing = null;
+  if (currentPlayer && !editing) showPlayer(currentPlayer);
+}
+
+async function restore(address) {
+  notify(text.restoring);
+  el("undo-all").disabled = true;
+  try {
+    const result = await invoke("live_restore", { address });
+    await refreshChanges();
+    showRestored(result.restored);
+    notify(result.failed ? text.restoreFailed(result.failed) : text.restored);
+  } finally {
+    el("undo-all").disabled = false;
+  }
 }
 
 function showLive() {
@@ -537,6 +602,7 @@ async function checkLive() {
   if (status.outdated) fail({ code: "live_outdated" });
   if (status.connected !== liveConnected) {
     liveConnected = status.connected;
+    await refreshChanges();
     showLive();
   }
   return liveConnected;
@@ -933,6 +999,7 @@ async function start() {
     checkLive().catch(() => {});
   });
   el("live").addEventListener("click", () => startLive().catch(fail));
+  el("undo-all").addEventListener("click", () => restore(null).catch(fail));
   showLive();
   checkLive().catch(() => {});
   el("create").addEventListener("click", createCopy);

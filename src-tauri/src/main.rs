@@ -2,6 +2,7 @@
 
 mod live;
 mod nations;
+mod undo;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
@@ -15,7 +16,7 @@ use fm_save::{
     GameDate, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
     STAT_WAGE,
 };
-use live::{LiveEdit, LiveError, LivePlayer, LiveSession};
+use live::{LiveChange, LiveEdit, LiveError, LivePlayer, LiveSession, RestoreResult};
 use nations::nation_name;
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -506,6 +507,7 @@ async fn live_start(app: AppHandle) -> Result<(), ApiError> {
 
 #[tauri::command]
 async fn live_locate(
+    key: String,
     positions: Vec<u8>,
     attributes: Vec<u8>,
     store: State<'_, PlayerStore>,
@@ -514,7 +516,7 @@ async fn live_locate(
     let block = player_block(&positions, &attributes);
     let candidates = learning_blocks(&store);
     let session = Arc::clone(&session);
-    spawn_blocking(move || live::locate(&session, &block, &candidates).map_err(ApiError::from))
+    spawn_blocking(move || live::locate(&session, &key, &block, &candidates).map_err(ApiError::from))
         .await
         .map_err(|_| internal_error())?
 }
@@ -523,6 +525,23 @@ async fn live_locate(
 async fn live_apply(edit: LiveEdit, session: State<'_, Arc<LiveSession>>) -> Result<(), ApiError> {
     let session = Arc::clone(&session);
     spawn_blocking(move || live::apply(&session, &edit).map_err(ApiError::from))
+        .await
+        .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_changes(session: State<'_, Arc<LiveSession>>) -> Result<Vec<LiveChange>, ApiError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || live::changes(&session)).await.map_err(|_| internal_error())
+}
+
+#[tauri::command]
+async fn live_restore(
+    address: Option<String>,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<RestoreResult, ApiError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || live::restore(&session, address.as_deref()).map_err(ApiError::from))
         .await
         .map_err(|_| internal_error())?
 }
@@ -598,7 +617,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(PlayerStore::default())
-        .manage(Arc::new(LiveSession::default()))
+        .manage(Arc::new(LiveSession::load()))
         .invoke_handler(tauri::generate_handler![
             list_saves,
             game_running,
@@ -611,6 +630,8 @@ fn main() {
             live_start,
             live_locate,
             live_apply,
+            live_changes,
+            live_restore,
             recommend_ability
         ])
         .run(tauri::generate_context!())
