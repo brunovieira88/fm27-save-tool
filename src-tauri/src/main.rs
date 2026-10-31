@@ -9,7 +9,7 @@ use fm_save::{analyze, create_visible_copy, read_players, MaskState, Player, Sav
 use serde::Serialize;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::async_runtime::spawn_blocking;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
@@ -206,6 +206,12 @@ fn search(loaded: &LoadedPlayers, query: &str) -> Vec<PlayerView> {
 }
 
 #[tauri::command]
+fn show_save_name(app: AppHandle, name: String) -> Result<(), ApiError> {
+    let window = app.get_webview_window("main").ok_or_else(internal_error)?;
+    window.set_title(&name).map_err(|_| internal_error())
+}
+
+#[tauri::command]
 async fn load_players(path: String, store: State<'_, PlayerStore>) -> Result<usize, ApiError> {
     if let Some(loaded) = store.current().filter(|loaded| loaded.path == path) {
         return Ok(loaded.players.len());
@@ -275,6 +281,7 @@ fn main() {
             game_running,
             pick_save,
             create_visible,
+            show_save_name,
             load_players,
             search_players
         ])

@@ -150,13 +150,14 @@ async function search() {
   else el("detail").replaceChildren(make("p", text.noPlayers, "meta"));
 }
 
-function saveLine() {
-  if (save.state !== "hidden") return save.name;
-  return save.versionTested ? save.name : `${save.name}. ${text.untested}`;
+function notify(message) {
+  el("status").textContent = message ?? "";
+  el("status").hidden = !message;
 }
 
 function showSave() {
-  el("status").textContent = saveLine();
+  invoke("show_save_name", { name: save.name }).catch(() => {});
+  notify(save.state === "hidden" && !save.versionTested ? text.untested : null);
   el("change").textContent = text.change;
   el("create").hidden = save.state !== "hidden";
   el("create").textContent = text.create;
@@ -171,7 +172,7 @@ async function openSave(next) {
 }
 
 function fail(error) {
-  el("status").textContent = errorMessage(error);
+  notify(errorMessage(error));
 }
 
 async function changeSave() {
@@ -183,7 +184,7 @@ async function changeSave() {
 
 async function createCopy() {
   if (await invoke("game_running")) {
-    el("status").textContent = text.gameOpen;
+    notify(text.gameOpen);
     return;
   }
   el("create").disabled = true;
@@ -202,7 +203,7 @@ async function start() {
   el("search").placeholder = text.search;
   el("search").setAttribute("aria-label", text.search);
   el("change").textContent = text.choose;
-  el("status").textContent = text.noSave;
+  notify(text.noSave);
 
   el("change").addEventListener("click", () => changeSave().catch(fail));
   el("create").addEventListener("click", createCopy);

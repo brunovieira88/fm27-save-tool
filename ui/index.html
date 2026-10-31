@@ -9,16 +9,14 @@
 <body>
   <header>
     <input id="search" type="search" autocomplete="off" spellcheck="false">
+    <button id="change" type="button" class="link"></button>
+    <button id="create" type="button" class="primary" hidden></button>
   </header>
+  <p id="status" role="status" hidden></p>
   <main>
     <div id="results"></div>
     <article id="detail"></article>
   </main>
-  <footer>
-    <span id="status"></span>
-    <button id="change" type="button" class="link"></button>
-    <button id="create" type="button" class="primary" hidden></button>
-  </footer>
   <script src="app.js"></script>
 </body>
 </html>
