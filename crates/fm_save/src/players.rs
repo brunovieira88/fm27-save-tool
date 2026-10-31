@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
+use crate::clubs::club_names;
 use crate::{Index, SaveError};
 
 pub const POSITION_COUNT: usize = 15;
@@ -37,11 +39,43 @@ const PLACEHOLDER_NAME: u32 = 0;
 const NOT_FOR_SALE: u32 = 300_000_000;
 const EURO_RECORD: &[u8] = b"\x0d\0\0\0European Euro\x04\0\0\0Euro\0\0\0\0\x03\0\0\0\xe2\x82\xac";
 const EURO_RATE_RANGE: std::ops::Range<f32> = 0.5..3.0;
+/// Fields counted from the end of the attributes.
+const JOINED_OFFSET: usize = 5;
+const HEIGHT_OFFSET: usize = 28;
+const HEIGHT_RANGE: std::ops::RangeInclusive<u16> = 140..=220;
+/// The club id sits just before the player's ability block.
+const CLUB_OFFSET: usize = 8;
+/// Nationality follows the birth date.
+const NATION_OFFSET: usize = 10;
+/// A contract starts after eight 0xff bytes: end date, then these offsets.
+const CONTRACT_MARKER: &[u8] = &[0xff; 8];
+const CONTRACT_CLUB_OFFSET: usize = 47;
+const CONTRACT_WAGE_OFFSET: usize = 55;
+const MAX_WAGE: u32 = 20_000_000;
+const DAYS_IN_YEAR: u16 = 366;
+const FIRST_YEAR: u16 = 1900;
+const LAST_YEAR: u16 = 2100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GameDate {
+    pub year: u16,
+    /// Day of the year, starting at 1.
+    pub day: u16,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Player {
     pub name: String,
     pub birth_year: u16,
+    pub birth_date: GameDate,
+    pub age: u16,
+    pub height_cm: u16,
+    pub nation_id: u16,
+    pub club_id: u32,
+    pub club: Option<String>,
+    pub joined: Option<GameDate>,
+    pub contract_end: Option<GameDate>,
+    pub wage_euros: Option<u32>,
     pub current_ability: u16,
     pub potential_ability: u16,
     pub positions: [u8; POSITION_COUNT],
@@ -71,15 +105,71 @@ pub fn read_players(path: &Path) -> Result<Vec<Player>, SaveError> {
 pub(crate) fn parse_players(db: &[u8]) -> Vec<Player> {
     let tables = name_tables(db);
     let blocks = find_blocks(db);
-    let euro_rate = find_euro_rate(db);
-    blocks
+    let reference = Reference { tables, euro_rate: find_euro_rate(db), clubs: club_names(db) };
+    let mut players: Vec<Player> = blocks
         .iter()
         .enumerate()
         .filter_map(|(i, &block)| {
             let limit = blocks.get(i + 1).copied().unwrap_or(db.len());
-            read_player(db, block, limit, &tables, euro_rate)
+            read_player(db, block, limit, &reference)
         })
-        .collect()
+        .collect();
+    set_ages(&mut players);
+    players
+}
+
+struct Reference {
+    tables: Vec<NameTable>,
+    euro_rate: Option<f32>,
+    clubs: HashMap<u32, String>,
+}
+
+fn read_date(db: &[u8], pos: usize) -> Option<GameDate> {
+    let date = GameDate { day: read_u16(db, pos)?, year: read_u16(db, pos + 2)? };
+    let unset = date.year <= FIRST_YEAR;
+    let valid = (1..=DAYS_IN_YEAR).contains(&date.day) && date.year <= LAST_YEAR;
+    (valid && !unset).then_some(date)
+}
+
+fn age_on(birth: GameDate, today: GameDate) -> u16 {
+    let years = today.year.saturating_sub(birth.year);
+    years - u16::from(today.day < birth.day && years > 0)
+}
+
+/// The save has no easy date to read, so the newest club arrival stands in for
+/// today: during a season someone has almost always joined a club recently.
+fn set_ages(players: &mut [Player]) {
+    let Some(today) = players.iter().filter_map(|player| player.joined).max() else {
+        return;
+    };
+    for player in players {
+        player.age = age_on(player.birth_date, today);
+    }
+}
+
+struct Contract {
+    end: GameDate,
+    wage_euros: Option<u32>,
+}
+
+fn read_contract(db: &[u8], pos: usize, club: u32, rate: Option<f32>) -> Option<Contract> {
+    if read_u32(db, pos + CONTRACT_CLUB_OFFSET)? != club {
+        return None;
+    }
+    let end = read_date(db, pos)?;
+    let wage = read_u32(db, pos + CONTRACT_WAGE_OFFSET)?;
+    let wage_euros = (wage < MAX_WAGE).then(|| value_in_euros(wage, rate)).flatten();
+    Some(Contract { end, wage_euros })
+}
+
+fn find_contract(db: &[u8], range: std::ops::Range<usize>, club: u32, rate: Option<f32>) -> Option<Contract> {
+    db.get(range.clone())?
+        .windows(CONTRACT_MARKER.len())
+        .enumerate()
+        .filter(|(_, window)| *window == CONTRACT_MARKER)
+        .find_map(|(offset, _)| {
+            read_contract(db, range.start + offset + CONTRACT_MARKER.len(), club, rate)
+        })
 }
 
 struct NameTable {
@@ -192,8 +282,10 @@ struct Header {
     last: u32,
     common: u32,
     full_name: Option<String>,
-    birth_year: u16,
+    birth_date: GameDate,
+    nation_id: u16,
     personality: [u8; PERSONALITY_COUNT],
+    position: usize,
 }
 
 /// `u32 first, 0, u32 last, 0, u32 common, 0, u32 len, name, u16 day, u16 year`.
@@ -225,12 +317,15 @@ fn read_header(db: &[u8], pos: usize, tables: &[NameTable]) -> Option<Header> {
         return None;
     }
     let full_name = (!full_name.is_empty()).then(|| full_name.to_string());
-    let personality_start = name_end + 4 + PERSONALITY_OFFSET;
+    let date_end = name_end + 4;
+    let nation_id = read_u16(db, date_end + NATION_OFFSET)?;
+    let personality_start = date_end + PERSONALITY_OFFSET;
     let personality = db
         .get(personality_start..personality_start + PERSONALITY_COUNT)?
         .try_into()
         .ok()?;
-    Some(Header { first, last, common, full_name, birth_year, personality })
+    let birth_date = GameDate { year: birth_year, day };
+    Some(Header { first, last, common, full_name, birth_date, nation_id, personality, position: pos })
 }
 
 fn display_name(db: &[u8], header: &Header, tables: &[NameTable]) -> Option<String> {
@@ -260,13 +355,8 @@ fn value_in_euros(raw_value: u32, euro_rate: Option<f32>) -> Option<u32> {
     euro_rate.map(|rate| (f64::from(raw_value) * f64::from(rate)).round() as u32)
 }
 
-fn read_player(
-    db: &[u8],
-    block: usize,
-    limit: usize,
-    tables: &[NameTable],
-    euro_rate: Option<f32>,
-) -> Option<Player> {
+fn read_player(db: &[u8], block: usize, limit: usize, reference: &Reference) -> Option<Player> {
+    let tables = &reference.tables;
     if tables.len() < NAME_TABLES {
         return None;
     }
@@ -275,15 +365,27 @@ fn read_player(
     let scan_end = limit.min(scan_start + MAX_HEADER_GAP);
     let header = (scan_start..scan_end).find_map(|pos| read_header(db, pos, tables))?;
     let raw_value = read_u32(db, block + BLOCK_LEN)?;
+    let club_id = read_u32(db, block.checked_sub(CLUB_OFFSET)?)?;
+    let contract = find_contract(db, scan_start..header.position, club_id, reference.euro_rate);
+    let height_cm = read_u16(db, block + BLOCK_LEN + HEIGHT_OFFSET)?;
     Some(Player {
         name: display_name(db, &header, tables)?,
-        birth_year: header.birth_year,
+        birth_year: header.birth_date.year,
+        birth_date: header.birth_date,
+        age: 0,
+        height_cm: if HEIGHT_RANGE.contains(&height_cm) { height_cm } else { 0 },
+        nation_id: header.nation_id,
+        club_id,
+        club: reference.clubs.get(&club_id).cloned(),
+        joined: read_date(db, block + BLOCK_LEN + JOINED_OFFSET),
+        contract_end: contract.as_ref().map(|contract| contract.end),
+        wage_euros: contract.and_then(|contract| contract.wage_euros),
         current_ability,
         potential_ability,
         positions: db[block..block + POSITION_COUNT].try_into().ok()?,
         attributes: db[block + POSITION_COUNT..block + BLOCK_LEN].try_into().ok()?,
         personality: header.personality,
-        value_euros: value_in_euros(raw_value, euro_rate),
+        value_euros: value_in_euros(raw_value, reference.euro_rate),
         not_for_sale: raw_value == NOT_FOR_SALE,
     })
 }
@@ -312,11 +414,26 @@ mod tests {
         let mut out = vec![0xee; 8];
         out.extend(ca.to_le_bytes());
         out.extend(pa.to_le_bytes());
-        out.extend([0xee; 20]);
+        out.extend([0xee; 12]);
+        out.extend(1191u32.to_le_bytes());
+        out.extend([0xee; 4]);
         out.extend([20, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
         out.extend(std::iter::repeat_n(50u8, ATTRIBUTE_COUNT));
         out.extend(raw_value.to_le_bytes());
-        out.extend([0xee; 36]);
+        out.extend([0xee; JOINED_OFFSET - 4]);
+        out.extend(222u16.to_le_bytes());
+        out.extend(2023u16.to_le_bytes());
+        out.extend([0xee; HEIGHT_OFFSET - JOINED_OFFSET - 4]);
+        out.extend(199u16.to_le_bytes());
+        out.extend([0xee; 6]);
+        out.extend(CONTRACT_MARKER);
+        out.extend(182u16.to_le_bytes());
+        out.extend(2028u16.to_le_bytes());
+        out.extend([0xee; CONTRACT_CLUB_OFFSET - 4]);
+        out.extend(1191u32.to_le_bytes());
+        out.extend([0xee; CONTRACT_WAGE_OFFSET - CONTRACT_CLUB_OFFSET - 4]);
+        out.extend(54_000u32.to_le_bytes());
+        out.extend([0xee; 4]);
         out.extend(0u32.to_le_bytes());
         out.push(0);
         out.extend(0u32.to_le_bytes());
@@ -338,7 +455,9 @@ mod tests {
         out.extend(0u32.to_le_bytes());
         out.extend(213u16.to_le_bytes());
         out.extend(2001u16.to_le_bytes());
-        out.extend([0xee; PERSONALITY_OFFSET]);
+        out.extend([0xee; NATION_OFFSET]);
+        out.extend(174u16.to_le_bytes());
+        out.extend([0xee; PERSONALITY_OFFSET - NATION_OFFSET - 2]);
         out.extend([8, 13, 17, 8, 15, 15, 8, 9]);
         out
     }
@@ -377,6 +496,24 @@ mod tests {
         record.extend(player_record(146, 155, NO_NAME));
         let players = parse_players(&database(&[record]));
         assert_eq!(players[0].name, "Anatolii Trubin");
+    }
+
+    #[test]
+    fn reads_personal_data_and_contract() {
+        let players = parse_players(&database(&[player_record(146, 155, NO_NAME)]));
+        let player = &players[0];
+        assert_eq!(player.height_cm, 199);
+        assert_eq!(player.nation_id, 174);
+        assert_eq!(player.joined, Some(GameDate { day: 222, year: 2023 }));
+        assert_eq!(player.contract_end, Some(GameDate { day: 182, year: 2028 }));
+        assert_eq!(player.wage_euros, Some(81_000));
+    }
+
+    #[test]
+    fn counts_age_from_the_birthday() {
+        let birth = GameDate { day: 213, year: 2001 };
+        assert_eq!(age_on(birth, GameDate { day: 226, year: 2026 }), 25);
+        assert_eq!(age_on(birth, GameDate { day: 200, year: 2026 }), 24);
     }
 
     #[test]

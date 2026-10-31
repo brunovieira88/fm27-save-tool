@@ -140,6 +140,14 @@ h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 
 .value { font-size: 15px; font-weight: 500; }
 
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 28px; margin-bottom: 20px; }
+
+.fact { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; line-height: 1.7; }
+
+.fact span { color: var(--secondary); white-space: nowrap; }
+
+.fact b { min-width: 0; overflow: hidden; font-weight: 500; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+
 .groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 28px; align-items: start; }
 
 h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }

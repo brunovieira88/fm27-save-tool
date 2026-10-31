@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod nations;
+
 use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,9 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 use fm_save::{
-    analyze, create_visible_copy, plays_any, read_players, stat_value, Condition, MaskState,
-    Player, SaveError, STAT_CURRENT_ABILITY, STAT_VALUE,
+    analyze, create_visible_copy, plays_any, read_players, stat_value, Condition, GameDate,
+    MaskState, Player, SaveError, STAT_CURRENT_ABILITY, STAT_WAGE,
 };
+use nations::nation_name;
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::async_runtime::spawn_blocking;
@@ -27,7 +30,7 @@ const GAME_MARKER: &str = "football manager 27";
 const WINDOWS_GAME_EXE: &str = "fm.exe";
 const PAGE_SIZE: usize = 50;
 /// Sort key that follows the interface's stat numbering after the stats.
-const SORT_BY_NAME: usize = STAT_VALUE + 1;
+const SORT_BY_NAME: usize = STAT_WAGE + 1;
 
 #[derive(Debug, Serialize)]
 struct ApiError {
@@ -195,6 +198,15 @@ fn copy_suffix(lang: &str) -> &'static str {
 struct PlayerView {
     name: String,
     birth_year: u16,
+    birth_date: DateView,
+    age: u16,
+    height_cm: u16,
+    nation: Option<&'static str>,
+    club: Option<String>,
+    free_agent: bool,
+    joined: Option<DateView>,
+    contract_end: Option<DateView>,
+    wage_euros: Option<u32>,
     current_ability: u16,
     potential_ability: u16,
     positions: Vec<u8>,
@@ -204,11 +216,32 @@ struct PlayerView {
     not_for_sale: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+struct DateView {
+    year: u16,
+    day: u16,
+}
+
+impl From<GameDate> for DateView {
+    fn from(date: GameDate) -> Self {
+        Self { year: date.year, day: date.day }
+    }
+}
+
 impl From<&Player> for PlayerView {
     fn from(player: &Player) -> Self {
         Self {
             name: player.name.clone(),
             birth_year: player.birth_year,
+            birth_date: player.birth_date.into(),
+            age: player.age,
+            height_cm: player.height_cm,
+            nation: nation_name(player.nation_id),
+            club: player.club.clone(),
+            free_agent: player.club.is_none() && player.contract_end.is_none(),
+            joined: player.joined.map(Into::into),
+            contract_end: player.contract_end.map(Into::into),
+            wage_euros: player.wage_euros,
             current_ability: player.current_ability,
             potential_ability: player.potential_ability,
             positions: player.positions.to_vec(),
@@ -223,7 +256,7 @@ impl From<&Player> for PlayerView {
 struct LoadedPlayers {
     path: String,
     modified: u64,
-    /// Sorted by current ability, each with its name folded for searching.
+    /// Sorted by current ability, each with its searchable text folded.
     players: Vec<(String, Player)>,
 }
 
@@ -250,10 +283,17 @@ fn fold(text: &str) -> String {
         .collect()
 }
 
+/// Starts with the name, which the name sort relies on.
+fn search_text(player: &Player) -> String {
+    let club = player.club.as_deref().unwrap_or_default();
+    let nation = nation_name(player.nation_id).unwrap_or_default();
+    fold(&format!("{} {club} {nation}", player.name))
+}
+
 fn load_from_save(path: String) -> Result<LoadedPlayers, SaveError> {
     let mut players: Vec<(String, Player)> = read_players(Path::new(&path))?
         .into_iter()
-        .map(|player| (fold(&player.name), player))
+        .map(|player| (search_text(&player), player))
         .collect();
     players.sort_by_key(|(_, player)| std::cmp::Reverse(player.current_ability));
     let modified = modified_ms(Path::new(&path));
@@ -463,10 +503,19 @@ mod tests {
             personality: [10; fm_save::PERSONALITY_COUNT],
             value_euros: Some(1_000_000),
             not_for_sale: false,
+            birth_date: GameDate { day: 1, year: 2000 },
+            age: 26,
+            height_cm: 180,
+            nation_id: 162,
+            club_id: 0,
+            club: Some("Sporting".into()),
+            joined: None,
+            contract_end: None,
+            wage_euros: None,
         };
         player.attributes[2] = finishing;
         player.positions[position] = 20;
-        (fold(name), player)
+        (search_text(&player), player)
     }
 
     fn loaded() -> LoadedPlayers {
@@ -512,6 +561,13 @@ mod tests {
     }
 
     #[test]
+    fn finds_players_by_club_and_nation() {
+        assert_eq!(search(&loaded(), &request("sporting")).total, 3);
+        assert_eq!(search(&loaded(), &request("portugal")).total, 3);
+        assert_eq!(search(&loaded(), &request("costa sporting")).total, 1);
+    }
+
+    #[test]
     fn reports_every_match_but_returns_a_limited_list() {
         let many = LoadedPlayers {
             path: String::new(),
@@ -543,6 +599,13 @@ mod tests {
         let xml = "<record>\n\t<string id=\"value\" value=\"Bruno &amp; Co (v02)\"/>\n</record>\n";
         assert_eq!(parse_saved_name(xml).as_deref(), Some("Bruno & Co (v02)"));
         assert_eq!(parse_saved_name("<record/>"), None);
+    }
+
+    #[test]
+    fn names_nations_and_leaves_unknown_codes_empty() {
+        assert_eq!(nation_name(174), Some("Ucrânia"));
+        assert_eq!(nation_name(187), Some("Argentina"));
+        assert_eq!(nation_name(201), None);
     }
 
     #[test]

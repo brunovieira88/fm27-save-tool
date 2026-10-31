@@ -13,7 +13,10 @@ const TEXT = {
     atLeast: "Pelo menos",
     atMost: "No máximo",
     general: "Geral",
-    stats: { current: "Capacidade atual", potential: "Potencial", birth: "Ano de nascimento", value: "Valor estimado (M €)", name: "Nome" },
+    stats: { current: "Capacidade atual", potential: "Potencial", age: "Idade", value: "Valor estimado (M €)", height: "Altura (cm)", wage: "Salário semanal (mil €)", name: "Nome" },
+    facts: { club: "Clube", nation: "Nacionalidade", age: "Idade", born: "Nascimento", height: "Altura", positions: "Posições", joined: "No clube desde", contract: "Contrato até", wage: "Salário semanal" },
+    noClub: "Sem clube",
+    years: (age) => `${age} anos`,
     count: (shown, total) => (total > shown ? `${shown} de ${total.toLocaleString("pt-PT")} jogadores` : `${total.toLocaleString("pt-PT")} jogadores`),
     otherFile: "Outro ficheiro…",
     chooseSave: "Escolher save…",
@@ -58,7 +61,10 @@ const TEXT = {
     atLeast: "At least",
     atMost: "At most",
     general: "General",
-    stats: { current: "Current ability", potential: "Potential", birth: "Birth year", value: "Estimated value (€M)", name: "Name" },
+    stats: { current: "Current ability", potential: "Potential", age: "Age", value: "Estimated value (€M)", height: "Height (cm)", wage: "Weekly wage (€k)", name: "Name" },
+    facts: { club: "Club", nation: "Nationality", age: "Age", born: "Born", height: "Height", positions: "Positions", joined: "Joined", contract: "Contract until", wage: "Weekly wage" },
+    noClub: "No club",
+    years: (age) => `${age}`,
     count: (shown, total) => (total > shown ? `${shown} of ${total.toLocaleString("en-GB")} players` : `${total.toLocaleString("en-GB")} players`),
     otherFile: "Other file…",
     chooseSave: "Choose save…",
@@ -107,10 +113,13 @@ const GROUPS = {
 const STAT_PERSONALITY = 54;
 const STAT_CURRENT = 62;
 const STAT_POTENTIAL = 63;
-const STAT_BIRTH = 64;
+const STAT_AGE = 64;
 const STAT_VALUE = 65;
-const STAT_NAME = 66;
-const MILLION = 1000000;
+const STAT_HEIGHT = 66;
+const STAT_WAGE = 67;
+const STAT_NAME = 68;
+const STAT_UNITS = { [STAT_VALUE]: 1000000, [STAT_WAGE]: 1000 };
+const CENTIMETRES_PER_METRE = 100;
 const SWEEPER_POSITION = 1;
 const DEFAULT_CONDITION_VALUE = 15;
 const PICK_FILE = "pick-file";
@@ -121,6 +130,8 @@ const text = TEXT[lang];
 const { invoke } = window.__TAURI__.core;
 const el = (id) => document.getElementById(id);
 const moneyFormat = new Intl.NumberFormat(navigator.language, { style: "currency", currency: "EUR", notation: "compact", maximumFractionDigits: 1 });
+const heightFormat = new Intl.NumberFormat(navigator.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const calendarFormat = new Intl.DateTimeFormat(navigator.language, { dateStyle: "short", timeZone: "UTC" });
 const dateFormat = new Intl.DateTimeFormat(navigator.language, { dateStyle: "short", timeStyle: "short" });
 
 let save = null;
@@ -165,6 +176,46 @@ function attributes(player, key) {
   return group(text.groups[key], stats);
 }
 
+function dateText(date) {
+  return date ? calendarFormat.format(new Date(Date.UTC(date.year, 0, date.day))) : "–";
+}
+
+function fact(label, value) {
+  const row = make("div", undefined, "fact");
+  const shown = make("b", value ?? "–");
+  shown.title = value ?? "";
+  row.append(make("span", label), shown);
+  return row;
+}
+
+function clubText(player) {
+  return player.club ?? (player.freeAgent ? text.noClub : null);
+}
+
+function heightText(player) {
+  return player.heightCm ? `${heightFormat.format(player.heightCm / CENTIMETRES_PER_METRE)} m` : null;
+}
+
+function wageText(player) {
+  return player.wageEuros === null ? null : moneyFormat.format(player.wageEuros);
+}
+
+function playerFacts(player, positions) {
+  const facts = make("div", undefined, "facts");
+  facts.append(
+    fact(text.facts.club, clubText(player)),
+    fact(text.facts.nation, player.nation),
+    fact(text.facts.age, text.years(player.age)),
+    fact(text.facts.born, dateText(player.birthDate)),
+    fact(text.facts.height, heightText(player)),
+    fact(text.facts.positions, positions),
+    fact(text.facts.joined, dateText(player.joined)),
+    fact(text.facts.contract, dateText(player.contractEnd)),
+    fact(text.facts.wage, wageText(player))
+  );
+  return facts;
+}
+
 function showPlayer(player) {
   const isGoalkeeper = player.positions[0] >= NATURAL_POSITION;
   const positions = text.positions.filter((_, i) => player.positions[i] >= NATURAL_POSITION).join(", ");
@@ -179,9 +230,9 @@ function showPlayer(player) {
   );
   el("detail").replaceChildren(
     make("h1", player.name),
-    make("p", `${player.birthYear}, ${positions}`, "meta"),
     make("p", `${player.currentAbility} ${text.current}, ${player.potentialAbility} ${text.potential}`, "meta abilities"),
     make("p", valueText(player), "meta value"),
+    playerFacts(player, positions),
     groups
   );
 }
@@ -201,7 +252,9 @@ function statValue(player, stat) {
   if (stat === STAT_NAME) return player.currentAbility;
   if (stat === STAT_VALUE) return player.valueEuros === null ? "–" : moneyFormat.format(player.valueEuros);
   if (stat === STAT_POTENTIAL) return player.potentialAbility;
-  if (stat === STAT_BIRTH) return player.birthYear;
+  if (stat === STAT_AGE) return player.age;
+  if (stat === STAT_HEIGHT) return player.heightCm || "–";
+  if (stat === STAT_WAGE) return player.wageEuros === null ? "–" : moneyFormat.format(player.wageEuros);
   if (stat >= STAT_CURRENT) return player.currentAbility;
   if (stat >= STAT_PERSONALITY) return player.personality[stat - STAT_PERSONALITY];
   return Math.round(player.attributes[stat] / ATTRIBUTE_SCALE);
@@ -226,7 +279,7 @@ function searchRequest(offset) {
     positions: [...positions],
     conditions: conditions
       .filter((condition) => condition.value !== "" && Number.isFinite(Number(condition.value)))
-      .map(({ stat, atLeast, value }) => ({ stat, atLeast, value: Number(value) * (stat === STAT_VALUE ? MILLION : 1) })),
+      .map(({ stat, atLeast, value }) => ({ stat, atLeast, value: Number(value) * (STAT_UNITS[stat] ?? 1) })),
     sort: sortStat,
     descending,
   };
@@ -251,8 +304,10 @@ function statOptions(includeName) {
   const general = [
     [STAT_CURRENT, text.stats.current],
     [STAT_POTENTIAL, text.stats.potential],
-    [STAT_BIRTH, text.stats.birth],
+    [STAT_AGE, text.stats.age],
     [STAT_VALUE, text.stats.value],
+    [STAT_HEIGHT, text.stats.height],
+    [STAT_WAGE, text.stats.wage],
   ];
   if (includeName) general.push([STAT_NAME, text.stats.name]);
   const fromAttributes = (indexes) => indexes.map((i) => [i, text.attributes[i]]);

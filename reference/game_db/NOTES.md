@@ -8,6 +8,11 @@ Conclusões obtidas a analisar só dados do save (build 27.0.0+2486695).
 - O cabeçalho verdadeiro tem a data vazia `01 00 6c 07` 25 bytes antes. Sem esta verificação, zonas de zeros seguidas de uma data parecem cabeçalhos, e a entrada 0 das tabelas de nomes não é um nome real.
 - Depois dos atributos vem um `u32` com o valor do jogador em libras. 0 e `0xffffffff` significam sem valor, e 300 000 000 é o marcador de "Não está à venda". Confirmado com Otamendi; Trubin dá 16,9M €, dentro do intervalo mostrado no jogo.
 - A taxa do euro é um `f32` depois do símbolo `€` no registo `European Euro` (1,1641 neste save).
+- Contados a partir do fim dos atributos: data de entrada no clube em +5 e altura em +28.
+- `u32` do clube 8 bytes antes das posições. Pode ser o código de uma equipa B ou sub-19.
+- Clubes: `nome completo, nome curto, 01`, seguido mais à frente de `n, código do clube, n-1 códigos de equipas`. Os códigos sobem pela ordem do ficheiro, o que permite filtrar coincidências.
+- Contrato: depois de 8 bytes `ff`, data de fim, clube em +47 e salário em libras em +55.
+- Nacionalidade: `u16` 10 bytes depois da data de nascimento. Os nomes dos países não estão no save; `src-tauri/src/nations.rs` foi preenchido a partir dos jogadores conhecidos de cada código.
 - Cabeçalho da pessoa: `u32 nome, 0, u32 apelido, 0, u32 nome comum, 0, u32 tamanho, nome completo, u16 dia do ano, u16 ano`.
 - Relativamente ao início das posições: `u16 capacidade atual` em -24 e `u16 potencial` em -22.
 - Depois vêm 15 bytes de posições (1 a 20) e 54 bytes de atributos na escala 5 a 100.

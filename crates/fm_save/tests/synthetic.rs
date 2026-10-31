@@ -248,6 +248,18 @@ fn real_players() {
     assert_eq!(shown(trubin.attributes[11]), 16);
     assert!((16_500_000..=20_000_000).contains(&trubin.value_euros.unwrap()));
     assert!(otamendi.not_for_sale);
+    assert_eq!(otamendi.height_cm, 183);
+    assert_eq!(otamendi.club.as_deref(), Some("River Plate"));
+    assert_eq!(trubin.height_cm, 199);
+    assert_eq!(trubin.club.as_deref(), Some("Benfica"));
+    assert_eq!(trubin.age, 25);
+    println!("contract {:?} wage {:?} joined {:?}", trubin.contract_end, trubin.wage_euros, trubin.joined);
+    println!("contract {:?} wage {:?} joined {:?}", otamendi.contract_end, otamendi.wage_euros, otamendi.joined);
+    println!("with club {} wage {} contract {} height {}",
+        players.iter().filter(|p| p.club.is_some()).count(),
+        players.iter().filter(|p| p.wage_euros.is_some()).count(),
+        players.iter().filter(|p| p.contract_end.is_some()).count(),
+        players.iter().filter(|p| p.height_cm > 0).count());
     assert!(!players.iter().any(|p| p.name == "Stiven Rua"));
     assert!(!players.iter().any(|p| p.birth_year == 1900));
     let mut by_value: Vec<_> = players.iter().filter(|p| p.value_euros.is_some()).collect();
@@ -256,6 +268,10 @@ fn real_players() {
         println!("{} {:?} ability {}", player.name, player.value_euros, player.current_ability);
     }
     assert_eq!(trubin.positions[0], 20);
+    for (name, year) in [("Harry Kane", 1993), ("Bruno Fernandes", 1994), ("Viktor Gyökeres", 1998), ("Rúben Dias", 1997)] {
+        let player = find(name, year);
+        println!("  {:?} {} cm age {}", player.club, player.height_cm, player.age);
+    }
     for (name, year) in [("Mbapp", 1998), ("Haaland", 2000), ("Pavlidis", 1998), ("Bernardo Silva", 1994)] {
         let player = find(name, year);
         println!("  positions {:?}", player.positions);
