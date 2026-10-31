@@ -4,6 +4,7 @@
   --secondary: #6e6e73;
   --fill: #f5f5f7;
   --green: #248a3d;
+  --yellow: #a17700;
 }
 
 * { box-sizing: border-box; }
@@ -148,7 +149,11 @@ select { padding: 0 6px; }
 
 .edit-input { width: 54px; height: 24px; padding: 0 4px; border: 0; border-radius: 6px; background: var(--fill); color: var(--ink); font: inherit; font-size: 13px; text-align: right; user-select: text; }
 
-.edit-input.changed { background: #e8f7ec; color: var(--green); font-weight: 600; }
+.edit-input.changed { background: #e8f7ec; }
+
+.edit-input.high { color: var(--green); }
+
+.edit-input.mid { color: var(--yellow); }
 
 .edit-input.invalid { outline: 2px solid #c9342a; }
 
@@ -180,7 +185,9 @@ h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 
 .stat b { font-weight: 500; font-variant-numeric: tabular-nums; }
 
-.stat .high { color: var(--green); font-weight: 600; }
+.high { color: var(--green); font-weight: 600; }
+
+.mid { color: var(--yellow); font-weight: 600; }
 
 #status { margin: -6px 14px 10px; color: var(--secondary); font-size: 12px; }
 

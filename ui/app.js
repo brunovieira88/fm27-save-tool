@@ -141,6 +141,7 @@ const TEXT = {
 
 const NATURAL_POSITION = 15;
 const HIGH_VALUE = 15;
+const MID_VALUE = 10;
 const MAX_VALUE = 20;
 const ATTRIBUTE_SCALE = 5;
 const GROUPS = {
@@ -211,10 +212,16 @@ function errorMessage(error) {
   return text.errors[error?.code] ?? text.errors.io;
 }
 
+function valueClass(value) {
+  if (value === null || !(value >= 1 && value <= MAX_VALUE)) return undefined;
+  if (value >= HIGH_VALUE) return "high";
+  return value >= MID_VALUE ? "mid" : undefined;
+}
+
 function stat(label, value) {
   const row = make("div", undefined, "stat");
   const known = value >= 1 && value <= MAX_VALUE;
-  row.append(make("span", label), make("b", known ? value : "–", known && value >= HIGH_VALUE ? "high" : undefined));
+  row.append(make("span", label), make("b", known ? value : "–", valueClass(value)));
   return row;
 }
 
@@ -314,18 +321,26 @@ function validNumber(value, min, max) {
   return Number.isInteger(value) && value >= min && value <= max;
 }
 
-function editInput(value, min, max, label, onChange) {
+function paintValue(input, value) {
+  const name = valueClass(value);
+  input.classList.toggle("high", name === "high");
+  input.classList.toggle("mid", name === "mid");
+}
+
+function editInput(value, min, max, label, onChange, coloured = false) {
   const input = make("input", undefined, "edit-input");
   input.type = "number";
   input.min = min;
   input.max = max;
   input.value = value;
   input.setAttribute("aria-label", label);
+  if (coloured) paintValue(input, value);
   input.addEventListener("input", () => {
     const number = Number(input.value);
     const valid = input.value !== "" && validNumber(number, min, max);
     input.classList.toggle("invalid", !valid);
     input.classList.toggle("changed", valid && number !== value);
+    if (coloured) paintValue(input, valid ? number : null);
     onChange(valid ? number : null);
     editChanged();
   });
@@ -351,7 +366,7 @@ function attributeRows(indexes) {
     .map(([label, i]) =>
       editRow(label, editInput(Math.round(editing.live.attributes[i] / ATTRIBUTE_SCALE), 1, MAX_VALUE, label, (value) => {
         editing.shown[i] = value;
-      }))
+      }, true))
     );
 }
 
