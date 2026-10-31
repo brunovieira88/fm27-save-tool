@@ -9,11 +9,11 @@ const TEXT = {
     lowFirst: "Menor primeiro",
     clear: "Limpar",
     remove: "Remover",
-    value: "Valor",
+    amount: "Valor",
     atLeast: "Pelo menos",
     atMost: "No máximo",
     general: "Geral",
-    stats: { current: "Capacidade atual", potential: "Potencial", birth: "Ano de nascimento", name: "Nome" },
+    stats: { current: "Capacidade atual", potential: "Potencial", birth: "Ano de nascimento", value: "Valor estimado (M €)", name: "Nome" },
     count: (shown, total) => (total > shown ? `${shown} de ${total.toLocaleString("pt-PT")} jogadores` : `${total.toLocaleString("pt-PT")} jogadores`),
     otherFile: "Outro ficheiro…",
     chooseSave: "Escolher save…",
@@ -28,6 +28,9 @@ const TEXT = {
     untested: "Versão do jogo não testada.",
     current: "atual",
     potential: "potencial",
+    value: (amount) => `Valor estimado ${amount}`,
+    notForSale: "Não está à venda",
+    noValue: "Sem valor definido",
     groups: { technical: "Técnicos", goalkeeping: "Guarda-redes", mental: "Mentais", physical: "Físicos", hidden: "Ocultos (estimado)", personality: "Personalidade (estimado)", feet: "Pés" },
     positions: ["GR", "L", "D (E)", "D (C)", "D (D)", "MDC", "M (E)", "M (C)", "M (D)", "MO (E)", "MO (C)", "MO (D)", "PL", "DA (E)", "DA (D)"],
     attributes: { 0: "Cruzamentos", 1: "Finta", 2: "Finalização", 3: "Cabeceamento", 4: "Remates de Longe", 5: "Marcação", 6: "Sem Bola", 7: "Passe", 8: "Penáltis", 9: "Desarme", 10: "Visão de Jogo", 11: "Jogo de Mãos", 12: "Alcance Aéreo", 13: "Comando de Área", 14: "Comunicação", 15: "Pontapé", 16: "Lançamentos", 17: "Antecipação", 18: "Decisões", 19: "Um Para Um", 20: "Posicionamento", 21: "Reflexos", 22: "Primeiro Toque", 23: "Técnica", 24: "Esquerdo", 25: "Direito", 26: "Imprevisibilidade", 27: "Cantos", 28: "Trabalho de Equipa", 29: "Índice de Trabalho", 30: "Lançamentos Longos", 31: "Excentricidade", 32: "Saídas (estimado)", 33: "Socar (estimado)", 34: "Aceleração", 35: "Livres", 36: "Força", 37: "Resistência", 38: "Velocidade", 39: "Impulsão", 40: "Liderança", 41: "Jogo Sujo", 42: "Equilíbrio", 43: "Bravura", 44: "Consistência", 45: "Agressividade", 46: "Agilidade", 47: "Jogos Importantes", 48: "Propensão a Lesões", 49: "Versatilidade", 50: "Aptidão Física", 51: "Determinação", 52: "Compostura", 53: "Concentração" },
@@ -51,11 +54,11 @@ const TEXT = {
     lowFirst: "Lowest first",
     clear: "Clear",
     remove: "Remove",
-    value: "Value",
+    amount: "Value",
     atLeast: "At least",
     atMost: "At most",
     general: "General",
-    stats: { current: "Current ability", potential: "Potential", birth: "Birth year", name: "Name" },
+    stats: { current: "Current ability", potential: "Potential", birth: "Birth year", value: "Estimated value (€M)", name: "Name" },
     count: (shown, total) => (total > shown ? `${shown} of ${total.toLocaleString("en-GB")} players` : `${total.toLocaleString("en-GB")} players`),
     otherFile: "Other file…",
     chooseSave: "Choose save…",
@@ -70,6 +73,9 @@ const TEXT = {
     untested: "Untested game version.",
     current: "current",
     potential: "potential",
+    value: (amount) => `Estimated value ${amount}`,
+    notForSale: "Not for sale",
+    noValue: "No value set",
     groups: { technical: "Technical", goalkeeping: "Goalkeeping", mental: "Mental", physical: "Physical", hidden: "Hidden (estimated)", personality: "Personality (estimated)", feet: "Feet" },
     positions: ["GK", "SW", "D (L)", "D (C)", "D (R)", "DM", "M (L)", "M (C)", "M (R)", "AM (L)", "AM (C)", "AM (R)", "ST", "WB (L)", "WB (R)"],
     attributes: { 0: "Crossing", 1: "Dribbling", 2: "Finishing", 3: "Heading", 4: "Long Shots", 5: "Marking", 6: "Off the Ball", 7: "Passing", 8: "Penalties", 9: "Tackling", 10: "Vision", 11: "Handling", 12: "Aerial Reach", 13: "Command of Area", 14: "Communication", 15: "Kicking", 16: "Throwing", 17: "Anticipation", 18: "Decisions", 19: "One on Ones", 20: "Positioning", 21: "Reflexes", 22: "First Touch", 23: "Technique", 24: "Left", 25: "Right", 26: "Flair", 27: "Corners", 28: "Teamwork", 29: "Work Rate", 30: "Long Throws", 31: "Eccentricity", 32: "Rushing Out (estimated)", 33: "Punching (estimated)", 34: "Acceleration", 35: "Free Kicks", 36: "Strength", 37: "Stamina", 38: "Pace", 39: "Jumping Reach", 40: "Leadership", 41: "Dirtiness", 42: "Balance", 43: "Bravery", 44: "Consistency", 45: "Aggression", 46: "Agility", 47: "Important Matches", 48: "Injury Proneness", 49: "Versatility", 50: "Natural Fitness", 51: "Determination", 52: "Composure", 53: "Concentration" },
@@ -102,7 +108,9 @@ const STAT_PERSONALITY = 54;
 const STAT_CURRENT = 62;
 const STAT_POTENTIAL = 63;
 const STAT_BIRTH = 64;
-const STAT_NAME = 65;
+const STAT_VALUE = 65;
+const STAT_NAME = 66;
+const MILLION = 1000000;
 const SWEEPER_POSITION = 1;
 const DEFAULT_CONDITION_VALUE = 15;
 const PICK_FILE = "pick-file";
@@ -112,6 +120,7 @@ const lang = navigator.language.toLowerCase().startsWith("pt") ? "pt" : "en";
 const text = TEXT[lang];
 const { invoke } = window.__TAURI__.core;
 const el = (id) => document.getElementById(id);
+const moneyFormat = new Intl.NumberFormat(navigator.language, { style: "currency", currency: "EUR", notation: "compact", maximumFractionDigits: 1 });
 const dateFormat = new Intl.DateTimeFormat(navigator.language, { dateStyle: "short", timeStyle: "short" });
 
 let save = null;
@@ -172,6 +181,7 @@ function showPlayer(player) {
     make("h1", player.name),
     make("p", `${player.birthYear}, ${positions}`, "meta"),
     make("p", `${player.currentAbility} ${text.current}, ${player.potentialAbility} ${text.potential}`, "meta abilities"),
+    make("p", valueText(player), "meta value"),
     groups
   );
 }
@@ -182,8 +192,14 @@ function selectRow(row, player) {
   showPlayer(player);
 }
 
+function valueText(player) {
+  if (player.notForSale) return text.notForSale;
+  return player.valueEuros === null ? text.noValue : text.value(moneyFormat.format(player.valueEuros));
+}
+
 function statValue(player, stat) {
   if (stat === STAT_NAME) return player.currentAbility;
+  if (stat === STAT_VALUE) return player.valueEuros === null ? "–" : moneyFormat.format(player.valueEuros);
   if (stat === STAT_POTENTIAL) return player.potentialAbility;
   if (stat === STAT_BIRTH) return player.birthYear;
   if (stat >= STAT_CURRENT) return player.currentAbility;
@@ -210,7 +226,7 @@ function searchRequest(offset) {
     positions: [...positions],
     conditions: conditions
       .filter((condition) => condition.value !== "" && Number.isFinite(Number(condition.value)))
-      .map(({ stat, atLeast, value }) => ({ stat, atLeast, value: Number(value) })),
+      .map(({ stat, atLeast, value }) => ({ stat, atLeast, value: Number(value) * (stat === STAT_VALUE ? MILLION : 1) })),
     sort: sortStat,
     descending,
   };
@@ -236,6 +252,7 @@ function statOptions(includeName) {
     [STAT_CURRENT, text.stats.current],
     [STAT_POTENTIAL, text.stats.potential],
     [STAT_BIRTH, text.stats.birth],
+    [STAT_VALUE, text.stats.value],
   ];
   if (includeName) general.push([STAT_NAME, text.stats.name]);
   const fromAttributes = (indexes) => indexes.map((i) => [i, text.attributes[i]]);
@@ -282,7 +299,7 @@ function conditionRow(condition) {
   const value = document.createElement("input");
   value.type = "number";
   value.value = condition.value;
-  value.setAttribute("aria-label", text.value);
+  value.setAttribute("aria-label", text.amount);
   value.addEventListener("input", () => {
     condition.value = value.value;
     queueSearch();

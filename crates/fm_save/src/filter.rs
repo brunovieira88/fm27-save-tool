@@ -4,6 +4,7 @@ pub const STAT_PERSONALITY: usize = ATTRIBUTE_COUNT;
 pub const STAT_CURRENT_ABILITY: usize = STAT_PERSONALITY + PERSONALITY_COUNT;
 pub const STAT_POTENTIAL_ABILITY: usize = STAT_CURRENT_ABILITY + 1;
 pub const STAT_BIRTH_YEAR: usize = STAT_POTENTIAL_ABILITY + 1;
+pub const STAT_VALUE: usize = STAT_BIRTH_YEAR + 1;
 
 /// Position rating from which the game treats a position as natural.
 const NATURAL_RATING: u8 = 15;
@@ -23,6 +24,7 @@ pub fn stat_value(player: &Player, stat: usize) -> Option<i32> {
         STAT_CURRENT_ABILITY => Some(i32::from(player.current_ability)),
         STAT_POTENTIAL_ABILITY => Some(i32::from(player.potential_ability)),
         STAT_BIRTH_YEAR => Some(i32::from(player.birth_year)),
+        STAT_VALUE => player.value_euros.and_then(|value| i32::try_from(value).ok()),
         _ if stat < ATTRIBUTE_COUNT => {
             let raw = i32::from(player.attributes[stat]);
             Some((raw + ATTRIBUTE_SCALE / 2) / ATTRIBUTE_SCALE)
@@ -69,6 +71,8 @@ mod tests {
             positions: [1; POSITION_COUNT],
             attributes: [50; ATTRIBUTE_COUNT],
             personality: [10; PERSONALITY_COUNT],
+            value_euros: Some(16_900_000),
+            not_for_sale: false,
         };
         player.positions[12] = 20;
         player.positions[10] = 14;
@@ -99,6 +103,7 @@ mod tests {
         assert_eq!(stat_value(&player(), STAT_CURRENT_ABILITY), Some(146));
         assert_eq!(stat_value(&player(), STAT_POTENTIAL_ABILITY), Some(155));
         assert_eq!(stat_value(&player(), STAT_BIRTH_YEAR), Some(2001));
+        assert_eq!(stat_value(&player(), STAT_VALUE), Some(16_900_000));
     }
 
     #[test]

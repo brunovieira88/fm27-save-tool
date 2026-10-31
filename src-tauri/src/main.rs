@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 
 use fm_save::{
     analyze, create_visible_copy, plays_any, read_players, stat_value, Condition, MaskState,
-    Player, SaveError, STAT_BIRTH_YEAR, STAT_CURRENT_ABILITY,
+    Player, SaveError, STAT_CURRENT_ABILITY, STAT_VALUE,
 };
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -27,7 +27,7 @@ const GAME_MARKER: &str = "football manager 27";
 const WINDOWS_GAME_EXE: &str = "fm.exe";
 const PAGE_SIZE: usize = 50;
 /// Sort key that follows the interface's stat numbering after the stats.
-const SORT_BY_NAME: usize = STAT_BIRTH_YEAR + 1;
+const SORT_BY_NAME: usize = STAT_VALUE + 1;
 
 #[derive(Debug, Serialize)]
 struct ApiError {
@@ -200,6 +200,8 @@ struct PlayerView {
     positions: Vec<u8>,
     attributes: Vec<u8>,
     personality: Vec<u8>,
+    value_euros: Option<u32>,
+    not_for_sale: bool,
 }
 
 impl From<&Player> for PlayerView {
@@ -212,6 +214,8 @@ impl From<&Player> for PlayerView {
             positions: player.positions.to_vec(),
             attributes: player.attributes.to_vec(),
             personality: player.personality.to_vec(),
+            value_euros: player.value_euros,
+            not_for_sale: player.not_for_sale,
         }
     }
 }
@@ -457,6 +461,8 @@ mod tests {
             positions: [1; fm_save::POSITION_COUNT],
             attributes: [50; fm_save::ATTRIBUTE_COUNT],
             personality: [10; fm_save::PERSONALITY_COUNT],
+            value_euros: Some(1_000_000),
+            not_for_sale: false,
         };
         player.attributes[2] = finishing;
         player.positions[position] = 20;

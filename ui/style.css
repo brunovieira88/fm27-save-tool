@@ -136,7 +136,9 @@ h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 
 .meta { margin: 0 0 18px; color: var(--secondary); }
 
-.abilities { color: var(--green); font-size: 22px; font-weight: 600; }
+.abilities { margin-bottom: 0; color: var(--green); font-size: 22px; font-weight: 600; }
+
+.value { font-size: 15px; font-weight: 500; }
 
 .groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 28px; align-items: start; }
 

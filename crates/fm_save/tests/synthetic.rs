@@ -246,6 +246,15 @@ fn real_players() {
     assert_eq!(otamendi.positions[3], 20);
     let trubin = find("Trubin", 2001);
     assert_eq!(shown(trubin.attributes[11]), 16);
+    assert!((16_500_000..=20_000_000).contains(&trubin.value_euros.unwrap()));
+    assert!(otamendi.not_for_sale);
+    assert!(!players.iter().any(|p| p.name == "Stiven Rua"));
+    assert!(!players.iter().any(|p| p.birth_year == 1900));
+    let mut by_value: Vec<_> = players.iter().filter(|p| p.value_euros.is_some()).collect();
+    by_value.sort_by_key(|p| std::cmp::Reverse(p.value_euros));
+    for player in by_value.iter().take(6) {
+        println!("{} {:?} ability {}", player.name, player.value_euros, player.current_ability);
+    }
     assert_eq!(trubin.positions[0], 20);
     for (name, year) in [("Mbapp", 1998), ("Haaland", 2000), ("Pavlidis", 1998), ("Bernardo Silva", 1994)] {
         let player = find(name, year);

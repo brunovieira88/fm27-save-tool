@@ -13,7 +13,7 @@ pub use container::{Entry, Index};
 pub use error::SaveError;
 pub use filter::{
     plays_any, stat_value, Condition, STAT_BIRTH_YEAR, STAT_CURRENT_ABILITY, STAT_PERSONALITY,
-    STAT_POTENTIAL_ABILITY,
+    STAT_POTENTIAL_ABILITY, STAT_VALUE,
 };
 pub use fog::{analyze, make_visible, Analysis, MaskState};
 pub use players::{read_players, Player, ATTRIBUTE_COUNT, PERSONALITY_COUNT, POSITION_COUNT};

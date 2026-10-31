@@ -26,6 +26,17 @@ const MAX_TABLE_NAME_LEN: u32 = 64;
 const MIN_PLAYERS: usize = 1000;
 /// Personality follows the birth date, after nationality and similar fields.
 const PERSONALITY_OFFSET: usize = 18;
+/// Every person header sits this far after an unset date. Without this
+/// check, runs of zeros followed by any date look like a header.
+const HEADER_MARKER_OFFSET: usize = 25;
+/// Day 1 of 1900, how the game stores a date that is not set.
+const NULL_DATE: u32 = 0x076c_0001;
+/// Id 0 in the name tables is a placeholder, never a real name.
+const PLACEHOLDER_NAME: u32 = 0;
+/// Marker the game stores for players it shows as not for sale.
+const NOT_FOR_SALE: u32 = 300_000_000;
+const EURO_RECORD: &[u8] = b"\x0d\0\0\0European Euro\x04\0\0\0Euro\0\0\0\0\x03\0\0\0\xe2\x82\xac";
+const EURO_RATE_RANGE: std::ops::Range<f32> = 0.5..3.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Player {
@@ -38,6 +49,8 @@ pub struct Player {
     pub attributes: [u8; ATTRIBUTE_COUNT],
     /// Stored on the 1 to 20 scale.
     pub personality: [u8; PERSONALITY_COUNT],
+    pub value_euros: Option<u32>,
+    pub not_for_sale: bool,
 }
 
 /// Reads the player database without changing the save.
@@ -58,12 +71,13 @@ pub fn read_players(path: &Path) -> Result<Vec<Player>, SaveError> {
 pub(crate) fn parse_players(db: &[u8]) -> Vec<Player> {
     let tables = name_tables(db);
     let blocks = find_blocks(db);
+    let euro_rate = find_euro_rate(db);
     blocks
         .iter()
         .enumerate()
         .filter_map(|(i, &block)| {
             let limit = blocks.get(i + 1).copied().unwrap_or(db.len());
-            read_player(db, block, limit, &tables)
+            read_player(db, block, limit, &tables, euro_rate)
         })
         .collect()
 }
@@ -184,10 +198,16 @@ struct Header {
 
 /// `u32 first, 0, u32 last, 0, u32 common, 0, u32 len, name, u16 day, u16 year`.
 fn read_header(db: &[u8], pos: usize, tables: &[NameTable]) -> Option<Header> {
+    if read_u32(db, pos.checked_sub(HEADER_MARKER_OFFSET)?) != Some(NULL_DATE) {
+        return None;
+    }
     if db.get(pos + 4) != Some(&0) || db.get(pos + 9) != Some(&0) || db.get(pos + 14) != Some(&0) {
         return None;
     }
     let (first, last, common) = (read_u32(db, pos)?, read_u32(db, pos + 5)?, read_u32(db, pos + 10)?);
+    if first == PLACEHOLDER_NAME || last == PLACEHOLDER_NAME || common == PLACEHOLDER_NAME {
+        return None;
+    }
     if !tables[0].contains(first)
         || !tables[1].contains(last)
         || (common != NO_NAME && !tables[2].contains(common))
@@ -225,7 +245,28 @@ fn display_name(db: &[u8], header: &Header, tables: &[NameTable]) -> Option<Stri
     }
 }
 
-fn read_player(db: &[u8], block: usize, limit: usize, tables: &[NameTable]) -> Option<Player> {
+/// The currency table stores each rate as a float after the currency symbol.
+fn find_euro_rate(db: &[u8]) -> Option<f32> {
+    let start = db.windows(EURO_RECORD.len()).position(|w| w == EURO_RECORD)?;
+    let rate = db.get(start + EURO_RECORD.len()..start + EURO_RECORD.len() + 4)?;
+    let rate = f32::from_le_bytes(rate.try_into().ok()?);
+    EURO_RATE_RANGE.contains(&rate).then_some(rate)
+}
+
+fn value_in_euros(raw_value: u32, euro_rate: Option<f32>) -> Option<u32> {
+    if raw_value == 0 || raw_value >= NOT_FOR_SALE {
+        return None;
+    }
+    euro_rate.map(|rate| (f64::from(raw_value) * f64::from(rate)).round() as u32)
+}
+
+fn read_player(
+    db: &[u8],
+    block: usize,
+    limit: usize,
+    tables: &[NameTable],
+    euro_rate: Option<f32>,
+) -> Option<Player> {
     if tables.len() < NAME_TABLES {
         return None;
     }
@@ -233,6 +274,7 @@ fn read_player(db: &[u8], block: usize, limit: usize, tables: &[NameTable]) -> O
     let scan_start = block + BLOCK_LEN;
     let scan_end = limit.min(scan_start + MAX_HEADER_GAP);
     let header = (scan_start..scan_end).find_map(|pos| read_header(db, pos, tables))?;
+    let raw_value = read_u32(db, block + BLOCK_LEN)?;
     Some(Player {
         name: display_name(db, &header, tables)?,
         birth_year: header.birth_year,
@@ -241,6 +283,8 @@ fn read_player(db: &[u8], block: usize, limit: usize, tables: &[NameTable]) -> O
         positions: db[block..block + POSITION_COUNT].try_into().ok()?,
         attributes: db[block + POSITION_COUNT..block + BLOCK_LEN].try_into().ok()?,
         personality: header.personality,
+        value_euros: value_in_euros(raw_value, euro_rate),
+        not_for_sale: raw_value == NOT_FOR_SALE,
     })
 }
 
@@ -261,13 +305,30 @@ mod tests {
     }
 
     fn player_record(ca: u16, pa: u16, common: u32) -> Vec<u8> {
+        valued_record(ca, pa, common, 1_000_000)
+    }
+
+    fn valued_record(ca: u16, pa: u16, common: u32, raw_value: u32) -> Vec<u8> {
         let mut out = vec![0xee; 8];
         out.extend(ca.to_le_bytes());
         out.extend(pa.to_le_bytes());
         out.extend([0xee; 20]);
         out.extend([20, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
         out.extend(std::iter::repeat_n(50u8, ATTRIBUTE_COUNT));
-        out.extend([0xee; 40]);
+        out.extend(raw_value.to_le_bytes());
+        out.extend([0xee; 36]);
+        out.extend(0u32.to_le_bytes());
+        out.push(0);
+        out.extend(0u32.to_le_bytes());
+        out.push(0);
+        out.extend(0u32.to_le_bytes());
+        out.push(0);
+        out.extend(0u32.to_le_bytes());
+        out.extend(213u16.to_le_bytes());
+        out.extend(2001u16.to_le_bytes());
+        out.extend([0xee; 8]);
+        out.extend(NULL_DATE.to_le_bytes());
+        out.extend([0xee; HEADER_MARKER_OFFSET - 4]);
         out.extend(1u32.to_le_bytes());
         out.push(0);
         out.extend(2u32.to_le_bytes());
@@ -287,6 +348,8 @@ mod tests {
         db.extend(table(&["Filler", "Anatolii"]));
         db.extend(table(&["Filler", "Filler", "Trubin"]));
         db.extend(table(&["Filler", "Otamendi"]));
+        db.extend(EURO_RECORD);
+        db.extend(1.5f32.to_le_bytes());
         records.iter().for_each(|record| db.extend(record));
         db
     }
@@ -306,6 +369,32 @@ mod tests {
     fn prefers_the_common_name() {
         let players = parse_players(&database(&[player_record(138, 159, 1)]));
         assert_eq!(players[0].name, "Otamendi");
+    }
+
+    #[test]
+    fn ignores_zeros_followed_by_a_date() {
+        let mut record = vec![0xee; 8];
+        record.extend(player_record(146, 155, NO_NAME));
+        let players = parse_players(&database(&[record]));
+        assert_eq!(players[0].name, "Anatolii Trubin");
+    }
+
+    #[test]
+    fn converts_the_value_to_euros() {
+        let players = parse_players(&database(&[player_record(146, 155, NO_NAME)]));
+        assert_eq!(players[0].value_euros, Some(1_500_000));
+        assert!(!players[0].not_for_sale);
+    }
+
+    #[test]
+    fn recognises_players_not_for_sale_and_unset_values() {
+        let not_for_sale = parse_players(&database(&[valued_record(138, 159, 1, NOT_FOR_SALE)]));
+        assert_eq!(not_for_sale[0].value_euros, None);
+        assert!(not_for_sale[0].not_for_sale);
+        for unset in [0, u32::MAX] {
+            let players = parse_players(&database(&[valued_record(138, 159, 1, unset)]));
+            assert_eq!(players[0].value_euros, None);
+        }
     }
 
     #[test]
