@@ -3,6 +3,7 @@
 mod nations;
 
 use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -256,8 +257,16 @@ impl From<&Player> for PlayerView {
 struct LoadedPlayers {
     path: String,
     modified: u64,
-    /// Sorted by current ability, each with its searchable text folded.
-    players: Vec<(String, Player)>,
+    /// Sorted by current ability.
+    players: Vec<PlayerEntry>,
+    clubs: Vec<String>,
+    club_keys: HashSet<String>,
+}
+
+struct PlayerEntry {
+    search: String,
+    club: String,
+    player: Player,
 }
 
 #[derive(Default)]
@@ -291,13 +300,24 @@ fn search_text(player: &Player) -> String {
 }
 
 fn load_from_save(path: String) -> Result<LoadedPlayers, SaveError> {
-    let mut players: Vec<(String, Player)> = read_players(Path::new(&path))?
-        .into_iter()
-        .map(|player| (search_text(&player), player))
-        .collect();
-    players.sort_by_key(|(_, player)| std::cmp::Reverse(player.current_ability));
     let modified = modified_ms(Path::new(&path));
-    Ok(LoadedPlayers { path, modified, players })
+    let players = read_players(Path::new(&path))?;
+    Ok(prepare(path, modified, players))
+}
+
+fn prepare(path: String, modified: u64, players: Vec<Player>) -> LoadedPlayers {
+    let clubs: BTreeSet<String> = players.iter().filter_map(|p| p.club.clone()).collect();
+    let club_keys = clubs.iter().map(|club| fold(club)).collect();
+    let mut players: Vec<PlayerEntry> = players
+        .into_iter()
+        .map(|player| PlayerEntry {
+            search: search_text(&player),
+            club: fold(player.club.as_deref().unwrap_or_default()),
+            player,
+        })
+        .collect();
+    players.sort_by_key(|entry| std::cmp::Reverse(entry.player.current_ability));
+    LoadedPlayers { path, modified, players, clubs: clubs.into_iter().collect(), club_keys }
 }
 
 #[derive(Debug, Deserialize)]
@@ -312,6 +332,7 @@ struct ConditionRequest {
 #[serde(rename_all = "camelCase")]
 struct SearchRequest {
     query: String,
+    club: String,
     positions: Vec<usize>,
     conditions: Vec<ConditionRequest>,
     sort: usize,
@@ -330,7 +351,7 @@ type Hit = (Option<i32>, usize);
 /// Players without a value stay last; ties keep the order by current ability.
 fn compare_hits(a: &Hit, b: &Hit, request: &SearchRequest, loaded: &LoadedPlayers) -> Ordering {
     let by_key = if request.sort == SORT_BY_NAME {
-        loaded.players[a.1].0.cmp(&loaded.players[b.1].0)
+        loaded.players[a.1].search.cmp(&loaded.players[b.1].search)
     } else {
         match (a.0, b.0) {
             (Some(x), Some(y)) => x.cmp(&y),
@@ -350,16 +371,22 @@ fn search(loaded: &LoadedPlayers, request: &SearchRequest) -> SearchResult {
         .iter()
         .map(|c| Condition { stat: c.stat, at_least: c.at_least, value: c.value })
         .collect();
+    let club = fold(request.club.trim());
+    let exact_club = loaded.club_keys.contains(&club);
+    let plays_for = |entry: &PlayerEntry| {
+        club.is_empty() || if exact_club { entry.club == club } else { entry.club.contains(&club) }
+    };
     let mut hits: Vec<Hit> = loaded
         .players
         .iter()
         .enumerate()
-        .filter(|(_, (name, player))| {
-            terms.iter().all(|term| name.contains(term))
-                && plays_any(player, &request.positions)
-                && conditions.iter().all(|condition| condition.passes(player))
+        .filter(|(_, entry)| {
+            terms.iter().all(|term| entry.search.contains(term))
+                && plays_for(entry)
+                && plays_any(&entry.player, &request.positions)
+                && conditions.iter().all(|condition| condition.passes(&entry.player))
         })
-        .map(|(index, (_, player))| (stat_value(player, request.sort), index))
+        .map(|(index, entry)| (stat_value(&entry.player, request.sort), index))
         .collect();
 
     let total = hits.len();
@@ -373,7 +400,7 @@ fn search(loaded: &LoadedPlayers, request: &SearchRequest) -> SearchResult {
     let players = hits
         .iter()
         .skip(request.offset)
-        .map(|&(_, index)| (&loaded.players[index].1).into())
+        .map(|&(_, index)| (&loaded.players[index].player).into())
         .collect();
     SearchResult { total, players }
 }
@@ -405,6 +432,11 @@ async fn search_players(
     spawn_blocking(move || search(&loaded, &request))
         .await
         .map_err(|_| internal_error())
+}
+
+#[tauri::command]
+fn list_clubs(store: State<'_, PlayerStore>) -> Vec<String> {
+    store.current().map_or_else(Vec::new, |loaded| loaded.clubs.clone())
 }
 
 #[tauri::command]
@@ -451,7 +483,8 @@ fn main() {
             pick_save,
             create_visible,
             load_players,
-            search_players
+            search_players,
+            list_clubs
         ])
         .run(tauri::generate_context!())
         .expect("error while running the app");
@@ -484,6 +517,7 @@ mod tests {
     fn request(query: &str) -> SearchRequest {
         SearchRequest {
             query: query.into(),
+            club: String::new(),
             positions: Vec::new(),
             conditions: Vec::new(),
             sort: STAT_CURRENT_ABILITY,
@@ -492,7 +526,7 @@ mod tests {
         }
     }
 
-    fn sample(name: &str, ability: u16, finishing: u8, position: usize) -> (String, Player) {
+    fn sample(name: &str, ability: u16, finishing: u8, position: usize) -> Player {
         let mut player = Player {
             name: name.into(),
             birth_year: 2000,
@@ -515,19 +549,17 @@ mod tests {
         };
         player.attributes[2] = finishing;
         player.positions[position] = 20;
-        (search_text(&player), player)
+        player
     }
 
     fn loaded() -> LoadedPlayers {
-        LoadedPlayers {
-            path: String::new(),
-            modified: 0,
-            players: vec![
-                sample("Vieira", 150, 40, 3),
-                sample("Costa", 140, 90, 12),
-                sample("Alves", 130, 75, 12),
-            ],
-        }
+        let mut other = sample("Alves", 130, 75, 12);
+        other.club = Some("Sporting B".into());
+        prepare(
+            String::new(),
+            0,
+            vec![sample("Vieira", 150, 40, 3), sample("Costa", 140, 90, 12), other],
+        )
     }
 
     fn names(result: &SearchResult) -> Vec<&str> {
@@ -561,6 +593,21 @@ mod tests {
     }
 
     #[test]
+    fn filters_by_exact_club_or_part_of_a_name() {
+        let exact = SearchRequest { club: "sporting".into(), ..request("") };
+        assert_eq!(names(&search(&loaded(), &exact)), ["Vieira", "Costa"]);
+        let partial = SearchRequest { club: "sport".into(), ..request("") };
+        assert_eq!(search(&loaded(), &partial).total, 3);
+        let unknown = SearchRequest { club: "benfica".into(), ..request("") };
+        assert_eq!(search(&loaded(), &unknown).total, 0);
+    }
+
+    #[test]
+    fn lists_each_club_once_in_order() {
+        assert_eq!(loaded().clubs, ["Sporting", "Sporting B"]);
+    }
+
+    #[test]
     fn finds_players_by_club_and_nation() {
         assert_eq!(search(&loaded(), &request("sporting")).total, 3);
         assert_eq!(search(&loaded(), &request("portugal")).total, 3);
@@ -569,11 +616,8 @@ mod tests {
 
     #[test]
     fn reports_every_match_but_returns_a_limited_list() {
-        let many = LoadedPlayers {
-            path: String::new(),
-            modified: 0,
-            players: (0..PAGE_SIZE as u16 + 5).map(|i| sample("Silva", 200 - i, 50, 3)).collect(),
-        };
+        let players = (0..PAGE_SIZE as u16 + 5).map(|i| sample("Silva", 200 - i, 50, 3)).collect();
+        let many = prepare(String::new(), 0, players);
         let first = search(&many, &request("silva"));
         assert_eq!(first.total, PAGE_SIZE + 5);
         assert_eq!(first.players.len(), PAGE_SIZE);
@@ -647,6 +691,12 @@ mod tests {
         let result = search(&loaded, &filtered);
         println!("filtered: {} in {:?}", result.total, started.elapsed());
         println!("top: {:?}", result.players.iter().take(5).map(|p| &p.name).collect::<Vec<_>>());
+        let club = SearchRequest { club: "Benfica".into(), ..request("") };
+        let result = search(&loaded, &club);
+        println!("Benfica: {} {:?}", result.total, result.players.iter().take(5).map(|p| &p.name).collect::<Vec<_>>());
+        let partial = SearchRequest { club: "benf".into(), ..request("") };
+        println!("benf: {}", search(&loaded, &partial).total);
+        println!("clubs: {}", loaded.clubs.len());
         let by_name = SearchRequest { sort: SORT_BY_NAME, descending: false, ..request("") };
         let started = std::time::Instant::now();
         println!("by name: {} in {:?}", search(&loaded, &by_name).total, started.elapsed());

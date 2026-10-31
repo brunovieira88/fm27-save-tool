@@ -2,6 +2,7 @@ const TEXT = {
   pt: {
     search: "Pesquisar jogadores",
     filters: "Filtros",
+    club: "Clube",
     more: "Carregar mais",
     addCondition: "Adicionar atributo",
     sortBy: "Ordenar por",
@@ -14,7 +15,7 @@ const TEXT = {
     atMost: "No máximo",
     general: "Geral",
     stats: { current: "Capacidade atual", potential: "Potencial", age: "Idade", value: "Valor estimado (M €)", height: "Altura (cm)", wage: "Salário semanal (mil €)", name: "Nome" },
-    facts: { club: "Clube", nation: "Nacionalidade", age: "Idade", born: "Nascimento", height: "Altura", positions: "Posições", joined: "No clube desde", contract: "Contrato até", wage: "Salário semanal" },
+    facts: { club: "Clube", nation: "Nacionalidade", age: "Idade", height: "Altura", positions: "Posições", joined: "No clube desde", contract: "Contrato até", wage: "Salário semanal" },
     noClub: "Sem clube",
     years: (age) => `${age} anos`,
     count: (shown, total) => (total > shown ? `${shown} de ${total.toLocaleString("pt-PT")} jogadores` : `${total.toLocaleString("pt-PT")} jogadores`),
@@ -51,6 +52,7 @@ const TEXT = {
   en: {
     search: "Search players",
     filters: "Filters",
+    club: "Club",
     more: "Load more",
     addCondition: "Add attribute",
     sortBy: "Sort by",
@@ -63,7 +65,7 @@ const TEXT = {
     atMost: "At most",
     general: "General",
     stats: { current: "Current ability", potential: "Potential", age: "Age", value: "Estimated value (€M)", height: "Height (cm)", wage: "Weekly wage (€k)", name: "Name" },
-    facts: { club: "Club", nation: "Nationality", age: "Age", born: "Born", height: "Height", positions: "Positions", joined: "Joined", contract: "Contract until", wage: "Weekly wage" },
+    facts: { club: "Club", nation: "Nationality", age: "Age", height: "Height", positions: "Positions", joined: "Joined", contract: "Contract until", wage: "Weekly wage" },
     noClub: "No club",
     years: (age) => `${age}`,
     count: (shown, total) => (total > shown ? `${shown} of ${total.toLocaleString("en-GB")} players` : `${total.toLocaleString("en-GB")} players`),
@@ -120,6 +122,7 @@ const STAT_VALUE = 65;
 const STAT_HEIGHT = 66;
 const STAT_WAGE = 67;
 const STAT_NAME = 68;
+const MAX_CLUB_SUGGESTIONS = 20;
 const STAT_UNITS = { [STAT_VALUE]: 1000000, [STAT_WAGE]: 1000 };
 const CENTIMETRES_PER_METRE = 100;
 const SWEEPER_POSITION = 1;
@@ -143,6 +146,7 @@ let busy = false;
 let searchFrame = 0;
 let searchTurn = 0;
 let shownPlayers = 0;
+let clubs = [];
 let positions = new Set();
 let conditions = [];
 let sortStat = STAT_CURRENT;
@@ -208,7 +212,6 @@ function playerFacts(player, positions) {
     fact(text.facts.club, clubText(player)),
     fact(text.facts.nation, player.nation),
     fact(text.facts.age, text.years(player.age)),
-    fact(text.facts.born, dateText(player.birthDate)),
     fact(text.facts.height, heightText(player)),
     fact(text.facts.positions, positions),
     fact(text.facts.joined, dateText(player.joined)),
@@ -278,6 +281,7 @@ function searchRequest(offset) {
   return {
     offset,
     query: el("search").value,
+    club: el("club-filter").value,
     positions: [...positions],
     conditions: conditions
       .filter((condition) => condition.value !== "" && Number.isFinite(Number(condition.value)))
@@ -288,7 +292,7 @@ function searchRequest(offset) {
 }
 
 function filterCount() {
-  return positions.size + conditions.length;
+  return positions.size + conditions.length + (el("club-filter").value.trim() ? 1 : 0);
 }
 
 function queueSearch() {
@@ -385,7 +389,25 @@ function showDirection() {
   el("direction").textContent = descending ? text.highFirst : text.lowFirst;
 }
 
+function plainText(value) {
+  return value.normalize("NFD").replace(/\p{Mark}/gu, "").toLowerCase();
+}
+
+function suggestClubs() {
+  const typed = plainText(el("club-filter").value.trim());
+  const matches = [];
+  if (typed) {
+    for (const club of clubs) {
+      if (plainText(club).includes(typed)) matches.push(new Option("", club));
+      if (matches.length === MAX_CLUB_SUGGESTIONS) break;
+    }
+  }
+  el("club-list").replaceChildren(...matches);
+}
+
 function clearFilters() {
+  el("club-filter").value = "";
+  el("club-list").replaceChildren();
   positions = new Set();
   conditions = [];
   sortStat = STAT_CURRENT;
@@ -412,6 +434,12 @@ function positionChip(label, index) {
 
 function setUpFilters() {
   el("filters-toggle").textContent = text.filters;
+  el("club-filter").placeholder = text.club;
+  el("club-filter").setAttribute("aria-label", text.club);
+  el("club-filter").addEventListener("input", () => {
+    suggestClubs();
+    filtersChanged();
+  });
   el("add-condition").textContent = text.addCondition;
   el("sort-label").textContent = text.sortBy;
   el("clear").textContent = text.clear;
@@ -514,6 +542,7 @@ async function openSave(next) {
   showSave();
   el("detail").replaceChildren(make("p", text.loading, "meta"));
   await invoke("load_players", { path: save.path });
+  clubs = await invoke("list_clubs");
   await search();
 }
 
