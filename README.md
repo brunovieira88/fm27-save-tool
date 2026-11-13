@@ -1,54 +1,57 @@
 # FM27 Save Tool
 
-Ferramenta não oficial, sem ligação à Sports Interactive ou à SEGA.
+Unofficial tool, not affiliated with Sports Interactive or SEGA.
 
-Cria uma cópia de um save do Football Manager 27 com os atributos dos jogadores visíveis. O save original nunca é alterado.
+Creates a copy of a Football Manager 27 save with player attributes visible. Your original save is never changed. Hidden attributes, such as consistency, stay hidden.
 
-## Como usar
+## Features
 
-1. Grava e fecha o FM27.
-2. Abre a app. O último save abre sozinho. Para usar outro, escolhe-o na lista junto à pesquisa.
-3. Se os atributos estiverem escondidos, carrega em **Mostrar atributos**.
-4. No FM27, carrega o save novo, que termina em `(atributos visiveis)`.
+- **Show attributes:** writes a new copy of a save in which player attributes are visible.
+- **Search and filters:** find players by name, club or country, filter by position, add conditions on attributes, and sort by any value. The app only shows what is stored in the save and changes nothing.
+- **Live editor (macOS only):** edit a player while the game is running, and restore the original values at any time.
 
-Para editar com o jogo aberto, fecha o FM27, abre-o pelo botão **Abrir FM27 com editor** e carrega a carreira. Depois, usa **Editar** na ficha do jogador. As alterações aparecem no jogo depois de avançares um dia e só ficam no save quando gravares. Usa **Repor original** ou **Repor todos** para voltar aos valores anteriores enquanto o FM27 estiver aberto. Usa apenas em carreira individual.
+## Usage
 
-Para consultar um jogador, escreve o nome, o clube ou o país na pesquisa. Em **Filtros** podes escolher posições, juntar condições sobre atributos e ordenar por qualquer valor. A app mostra o que está gravado no save e não altera nada.
+1. Save and close FM27.
+2. Open the app. The most recent save opens automatically. To use another one, pick it from the list next to the search box.
+3. If the attributes are hidden, press **Show attributes**.
+4. In FM27, load the new save, whose name ends with `(attributes visible)`.
 
-Os atributos ocultos, como a consistência, continuam escondidos.
+### Live editor (macOS only)
 
-## Primeira abertura
+1. Close FM27, then start it with the **Open FM27 with editor** button and load your career.
+2. Press **Edit** on a player's page.
+3. Changes show up in the game after you advance one day, and are only kept in the save once you save the game.
+4. Use **Restore original** or **Restore all** to go back to the previous values while FM27 is still open.
 
-A app não tem certificado pago, por isso o sistema mostra um aviso.
+Use it in single-player careers only.
 
-- **macOS:** tenta abrir a app, vai a Definições do Sistema > Privacidade e Segurança e escolhe **Abrir mesmo assim**.
-- **Windows:** no aviso do SmartScreen, escolhe **Mais informações** e depois **Executar mesmo assim**.
+## First launch
 
-## Estado
+The app is not signed with a paid certificate, so your system shows a warning.
 
-Projeto de uso pessoal, não destinado a publicação.
+- **macOS:** try to open the app, then go to System Settings > Privacy & Security and choose **Open Anyway**.
+- **Windows:** in the SmartScreen warning, choose **More info** and then **Run anyway**.
 
-- **macOS:** núcleo testado com saves reais do FM27 27.0.0+2486695.
-- **Windows:** o instalador (`.exe`) é gerado no GitHub. Só tem a cópia do save com atributos visíveis e a consulta de jogadores; o editor ao vivo é só para macOS. Ainda não testado com um save real.
+## Status
 
-## Desenvolvimento
+Personal project, not intended for public release.
+
+| Platform | Show attributes and search | Live editor | Tested with a real save |
+| --- | --- | --- | --- |
+| macOS | Yes | Yes | Yes, FM27 27.0.0+2486695 |
+| Windows | Yes | No | Not yet |
+
+The Windows installer (`.exe`) is built by GitHub Actions on every push to `main`. For tagged releases (`v*`) it is also attached to the GitHub release.
+
+## Development
 
 ```sh
 npm install
 cargo test --workspace
-FM27_SAVE="/caminho/save.fm" cargo test -p fm_save --release -- --ignored --nocapture
+FM27_SAVE="/path/to/save.fm" cargo test -p fm_save --release -- --ignored --nocapture
 npm run dev
-npm run install-app
+npm run install-app   # macOS only: builds the app and installs it in /Applications
 ```
 
-Os scripts em `reference/` documentam o método original.
-
----
-
-# English
-
-Unofficial tool, not affiliated with Sports Interactive or SEGA.
-
-Creates a copy of a Football Manager 27 save with player attributes visible. Your original save is never changed. Close FM27, choose a save, press **Show attributes**, then load the new save in the game. Hidden attributes such as consistency stay hidden.
-
-Windows support has not been tested with a real save yet.
+The scripts in `reference/` document the original method.
