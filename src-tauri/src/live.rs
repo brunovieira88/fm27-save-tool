@@ -329,11 +329,14 @@ impl LiveSession {
     }
 }
 
+/// Other objects can hold a copy of a player's ratings after a pointer too,
+/// such as those the game keeps for the manager's own squad. Only a player
+/// object has valid abilities at the right place.
 fn learn_marker(client: &mut Client, block: &[u8]) -> Result<Vec<u8>, LiveError> {
     let reply = client.ask(&format!("FIND {} 0", fm_live::hex::encode(block)))?;
     for address in reply.split_whitespace().skip(2).filter_map(parse_address) {
         let marker = client.read(address - MARKER_LEN as u64, MARKER_LEN)?;
-        if is_object_marker(&marker) {
+        if is_object_marker(&marker) && read_abilities(client, address).is_ok() {
             return Ok(marker);
         }
     }
@@ -870,6 +873,24 @@ mod tests {
         log.marker = vec![9; MARKER_LEN];
         log.save(&path).unwrap();
         assert!(changes_with(&mut client, &LiveSession::with_log(path)).is_empty());
+    }
+
+    #[test]
+    fn learns_the_marker_from_a_player_and_not_from_a_copy() {
+        let (game, folder) = (game(), tempfile::tempdir().unwrap());
+        let mut block = vec![0; BLOCK_LEN];
+        game.read(SECOND_PLAYER, &mut block);
+        // A copy of the second player's ratings in front of it, behind another
+        // pointer and without abilities, like the game's own squad copies.
+        let copy = FIRST_PLAYER - MARKER_LEN as u64;
+        game.write(copy, &0x1_7000_0000u64.to_le_bytes());
+        game.write(FIRST_PLAYER, &block);
+        game.write(FIRST_PLAYER + ABILITY_OFFSET, &[0x67, 0x65, 0x68, 0x66]);
+        let mut client = connect(&game);
+        let session = LiveSession::with_log(folder.path().join("originals.json"));
+        let found = locate_with(&mut client, &session, "player", &block, &[]).unwrap();
+        assert_eq!(found.address, format!("{SECOND_PLAYER:x}"));
+        assert_eq!(session.cached(&client.pid().unwrap()), Some(MARKER.to_vec()));
     }
 
     #[test]
