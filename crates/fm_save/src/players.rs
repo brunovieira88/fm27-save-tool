@@ -177,9 +177,10 @@ struct NameTable {
 }
 
 impl NameTable {
+    /// Names removed during a career leave empty entries behind.
     fn get<'a>(&self, db: &'a [u8], id: u32) -> Option<&'a str> {
         let &(start, len) = self.names.get(id as usize)?;
-        std::str::from_utf8(&db[start..start + len]).ok()
+        std::str::from_utf8(&db[start..start + len]).ok().filter(|name| !name.is_empty())
     }
 
     fn contains(&self, id: u32) -> bool {
@@ -196,11 +197,13 @@ fn read_u16(db: &[u8], pos: usize) -> Option<u16> {
 }
 
 /// Tables are chains of `u32 id, u32 len, utf8`, with ids counting up from 0.
+/// Names the game creates during a career are added at the end, after gaps
+/// with an empty name, so an empty entry does not end the table.
 fn walk_table(db: &[u8], start: usize) -> NameTable {
     let mut names = Vec::new();
     let mut pos = start;
     while let (Some(id), Some(len)) = (read_u32(db, pos), read_u32(db, pos + 4)) {
-        if id as usize != names.len() || len == 0 || len > MAX_TABLE_NAME_LEN {
+        if id as usize != names.len() || len > MAX_TABLE_NAME_LEN {
             break;
         }
         let text = pos + 8;
@@ -302,7 +305,7 @@ fn read_header(db: &[u8], pos: usize, tables: &[NameTable]) -> Option<Header> {
     }
     if !tables[0].contains(first)
         || !tables[1].contains(last)
-        || (common != NO_NAME && !tables[2].contains(common))
+        || (common != NO_NAME && common != first && !tables[2].contains(common))
     {
         return None;
     }
@@ -328,7 +331,17 @@ fn read_header(db: &[u8], pos: usize, tables: &[NameTable]) -> Option<Header> {
     Some(Header { first, last, common, full_name, birth_date, nation_id, personality, position: pos })
 }
 
+/// Players created during a career, such as youth intake, can be known by
+/// their first name: the common name then repeats the first name's id, which
+/// lies past the end of the common name table.
+fn known_by_first_name(header: &Header, tables: &[NameTable]) -> bool {
+    header.common == header.first && !tables[2].contains(header.common)
+}
+
 fn display_name(db: &[u8], header: &Header, tables: &[NameTable]) -> Option<String> {
+    if known_by_first_name(header, tables) {
+        return tables[0].get(db, header.first).map(str::to_string);
+    }
     if header.common != NO_NAME {
         return tables[2].get(db, header.common).map(str::to_string);
     }
@@ -395,9 +408,15 @@ mod tests {
     use super::*;
 
     fn table(names: &[&str]) -> Vec<u8> {
+        table_with_tail(names, &[])
+    }
+
+    /// `tail` follows the first `MIN_TABLE_ENTRIES` names, like names added
+    /// during a career.
+    fn table_with_tail(names: &[&str], tail: &[&str]) -> Vec<u8> {
         let mut out = Vec::new();
-        for i in 0..MIN_TABLE_ENTRIES {
-            let name = names.get(i).copied().unwrap_or("Filler");
+        let filler = (0..MIN_TABLE_ENTRIES).map(|i| names.get(i).copied().unwrap_or("Filler"));
+        for (i, name) in filler.chain(tail.iter().copied()).enumerate() {
             out.extend((i as u32).to_le_bytes());
             out.extend((name.len() as u32).to_le_bytes());
             out.extend(name.as_bytes());
@@ -411,6 +430,10 @@ mod tests {
     }
 
     fn valued_record(ca: u16, pa: u16, common: u32, raw_value: u32) -> Vec<u8> {
+        named_record(ca, pa, 1, common, raw_value)
+    }
+
+    fn named_record(ca: u16, pa: u16, first: u32, common: u32, raw_value: u32) -> Vec<u8> {
         let mut out = vec![0xee; 8];
         out.extend(ca.to_le_bytes());
         out.extend(pa.to_le_bytes());
@@ -446,7 +469,7 @@ mod tests {
         out.extend([0xee; 8]);
         out.extend(NULL_DATE.to_le_bytes());
         out.extend([0xee; HEADER_MARKER_OFFSET - 4]);
-        out.extend(1u32.to_le_bytes());
+        out.extend(first.to_le_bytes());
         out.push(0);
         out.extend(2u32.to_le_bytes());
         out.push(0);
@@ -464,7 +487,7 @@ mod tests {
 
     fn database(records: &[Vec<u8>]) -> Vec<u8> {
         let mut db = vec![0xee; 16];
-        db.extend(table(&["Filler", "Anatolii"]));
+        db.extend(table_with_tail(&["Filler", "Anatolii"], &["", "Carlos Eduardo"]));
         db.extend(table(&["Filler", "Filler", "Trubin"]));
         db.extend(table(&["Filler", "Otamendi"]));
         db.extend(EURO_RECORD);
@@ -482,6 +505,21 @@ mod tests {
         assert_eq!((players[0].current_ability, players[0].potential_ability), (146, 155));
         assert_eq!(players[0].positions[0], 20);
         assert_eq!(players[0].personality[4], 15);
+    }
+
+    #[test]
+    fn reads_names_added_after_an_empty_entry() {
+        let first = MIN_TABLE_ENTRIES as u32 + 1;
+        let players = parse_players(&database(&[named_record(128, 174, first, NO_NAME, 1)]));
+        assert_eq!(players[0].name, "Carlos Eduardo Trubin");
+    }
+
+    #[test]
+    fn reads_players_known_by_their_first_name() {
+        let first = MIN_TABLE_ENTRIES as u32 + 1;
+        let players = parse_players(&database(&[named_record(128, 174, first, first, 1)]));
+        assert_eq!(players.len(), 1);
+        assert_eq!(players[0].name, "Carlos Eduardo");
     }
 
     #[test]

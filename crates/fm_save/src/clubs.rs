@@ -9,7 +9,13 @@ const MAX_TEAMS: u8 = 6;
 const MAX_CLUB_ID: u32 = 70_000;
 const TEAM_ID_RANGE: std::ops::Range<u32> = 1000..400_000;
 const LAST_RECORD_SPAN: usize = 6000;
-const MAX_FLAG: u8 = 1;
+/// Bits seen in the low byte of the flags before a club's name. Arsenal,
+/// Benfica and other big clubs have 0x80 set.
+const FLAG_BITS: u8 = 0x81;
+/// The byte after the short name: 1, 2 or 3, likely the club's status.
+const STATUS_RANGE: std::ops::RangeInclusive<u8> = 1..=3;
+/// The byte before the team count is 0 or 1.
+const MAX_COUNT_PREFIX: u8 = 1;
 
 struct ClubRecord {
     start: usize,
@@ -28,10 +34,14 @@ fn read_text(db: &[u8], pos: usize, max_len: u32) -> Option<(&str, usize)> {
     }
     let start = pos + 4;
     let end = start + len as usize;
-    Some((std::str::from_utf8(db.get(start..end)?).ok()?, end))
+    let text = std::str::from_utf8(db.get(start..end)?).ok()?;
+    if text.chars().any(char::is_control) {
+        return None;
+    }
+    Some((text, end))
 }
 
-/// `flags, full name, short name, 01`.
+/// `flags, full name, short name, status`.
 fn club_records(db: &[u8]) -> Vec<ClubRecord> {
     let region = &db[..db.len().min(CLUB_REGION_LEN)];
     let mut records = Vec::new();
@@ -42,7 +52,7 @@ fn club_records(db: &[u8]) -> Vec<ClubRecord> {
         if region[current + 1] != 0 || region[current + 2] != 0 || region[current + 3] != 0 {
             continue;
         }
-        if u32::from(region[current]) < MIN_NAME_LEN || region[current - 4] > MAX_FLAG {
+        if u32::from(region[current]) < MIN_NAME_LEN || (region[current - 4] & !FLAG_BITS) != 0 {
             continue;
         }
         let Some((_, full_end)) = read_text(region, current, MAX_FULL_NAME_LEN) else {
@@ -51,7 +61,7 @@ fn club_records(db: &[u8]) -> Vec<ClubRecord> {
         let Some((name, end)) = read_text(region, full_end, MAX_SHORT_NAME_LEN) else {
             continue;
         };
-        if region.get(end) == Some(&1) {
+        if region.get(end).is_some_and(|status| STATUS_RANGE.contains(status)) {
             records.push(ClubRecord { start: current, end, name: name.to_string() });
             pos = end;
         }
@@ -76,7 +86,7 @@ fn id_candidates(db: &[u8], records: &[ClubRecord]) -> Vec<Candidate> {
         let mut found: Vec<Candidate> = Vec::new();
         for pos in record.end..limit {
             let count = db[pos];
-            if !(1..=MAX_TEAMS).contains(&count) || db[pos - 1] != 0 {
+            if !(1..=MAX_TEAMS).contains(&count) || db[pos - 1] > MAX_COUNT_PREFIX {
                 continue;
             }
             let Some(id) = read_u32(db, pos + 1).filter(|id| (1..MAX_CLUB_ID).contains(id)) else {
@@ -147,6 +157,42 @@ pub(crate) fn club_names(db: &[u8]) -> HashMap<u32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn text(value: &str) -> Vec<u8> {
+        let mut out = (value.len() as u32).to_le_bytes().to_vec();
+        out.extend(value.as_bytes());
+        out
+    }
+
+    /// `flags, full name, short name, status, ..., prefix, count, id, teams`.
+    fn club(flags: u32, names: (&str, &str), status: u8, prefix: u8, id: u32, teams: &[u32]) -> Vec<u8> {
+        let mut out = flags.to_le_bytes().to_vec();
+        out.extend(text(names.0));
+        out.extend(text(names.1));
+        out.push(status);
+        out.extend([0xff, 0xff, 0xff, 0xff, 0, 0, prefix, teams.len() as u8 + 1]);
+        out.extend(id.to_le_bytes());
+        teams.iter().for_each(|team| out.extend(team.to_le_bytes()));
+        out.extend([0; 16]);
+        out
+    }
+
+    #[test]
+    fn names_clubs_with_any_status_and_flags() {
+        let mut db = vec![0; 8];
+        db.extend(club(0x1000, ("FK Partizan", "Partizan"), 1, 0, 700, &[]));
+        db.extend(club(0x1080, ("Sport Lisboa e Benfica", "Benfica"), 1, 0, 1191, &[32051]));
+        db.extend(club(0x1000, ("Lyngby Boldklub", "Lyngby"), 2, 1, 30753, &[57362]));
+        db.extend(club(0x1000, ("Harbour View FC", "Harbour View"), 3, 0, 30800, &[]));
+        db.extend([0; 64]);
+        let names = club_names(&db);
+        assert_eq!(names.get(&700).map(String::as_str), Some("Partizan"));
+        assert_eq!(names.get(&1191).map(String::as_str), Some("Benfica"));
+        assert_eq!(names.get(&32051).map(String::as_str), Some("Benfica"));
+        assert_eq!(names.get(&30753).map(String::as_str), Some("Lyngby"));
+        assert_eq!(names.get(&57362).map(String::as_str), Some("Lyngby"));
+        assert_eq!(names.get(&30800).map(String::as_str), Some("Harbour View"));
+    }
 
     #[test]
     fn keeps_the_rising_ids_and_drops_look_alikes() {

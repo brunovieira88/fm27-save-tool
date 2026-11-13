@@ -10,7 +10,10 @@ Conclusões obtidas a analisar só dados do save (build 27.0.0+2486695).
 - A taxa do euro é um `f32` depois do símbolo `€` no registo `European Euro` (1,1641 neste save).
 - Contados a partir do fim dos atributos: data de entrada no clube em +5 e altura em +28.
 - `u32` do clube 8 bytes antes das posições. Pode ser o código de uma equipa B ou sub-19.
-- Clubes: `nome completo, nome curto, 01`, seguido mais à frente de `n, código do clube, n-1 códigos de equipas`. Os códigos sobem pela ordem do ficheiro, o que permite filtrar coincidências.
+- Clubes: `flags, nome completo, nome curto, estatuto`, seguido mais à frente de `0 ou 1, n, código do clube, n-1 códigos de equipas`. Os códigos sobem pela ordem do ficheiro, o que permite filtrar coincidências.
+  - O estatuto é 1, 2 ou 3 (só 1 deixava de fora cerca de 22 mil clubes). O byte baixo das flags pode ter o bit `0x80` (Arsenal, Aston Villa, Benfica).
+- Tabelas de nomes: começam com `u32 número de entradas`. Os nomes criados durante a carreira ficam no fim, depois de entradas vazias.
+- Jogadores criados durante a carreira (por exemplo, juniores) podem ser conhecidos pelo primeiro nome: o código do nome comum repete o do primeiro nome e fica fora da tabela de nomes comuns.
 - Contrato: depois de 8 bytes `ff`, data de fim, clube em +47 e salário em libras em +55.
 - Nacionalidade: `u16` 10 bytes depois da data de nascimento. Os nomes dos países não estão no save; `src-tauri/src/nations.rs` foi preenchido a partir dos jogadores conhecidos de cada código.
 - Cabeçalho da pessoa: `u32 nome, 0, u32 apelido, 0, u32 nome comum, 0, u32 tamanho, nome completo, u16 dia do ano, u16 ano`.
