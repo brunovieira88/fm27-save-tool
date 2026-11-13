@@ -11,6 +11,11 @@ on:
       tag:
         description: "Existing release tag to attach the installers to (optional)"
         required: false
+      platform:
+        description: "Which installers to build"
+        type: choice
+        options: [all, windows, macos]
+        default: all
 
 permissions:
   contents: write
@@ -20,6 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        exclude:
+          - name: ${{ inputs.platform == 'macos' && 'windows' || 'skip-none' }}
+          - name: ${{ inputs.platform == 'windows' && 'macos' || 'skip-none' }}
         include:
           - name: windows
             os: windows-latest
@@ -28,7 +36,8 @@ jobs:
             files: target/release/bundle/nsis/*.exe
           - name: macos
             os: macos-latest
-            # The live editor module is bundled into the app as a resource.
+            # The live editor module is bundled into the app as a resource, and
+            # the app's build checks that it exists, so build it before testing.
             prepare: cargo build --release -p fm_live
             args: --target aarch64-apple-darwin --bundles dmg
             files: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
@@ -43,11 +52,11 @@ jobs:
         with:
           targets: aarch64-apple-darwin
       - run: npm ci
-      - name: Test
-        run: cargo test --workspace
       - name: Prepare
         shell: bash
         run: ${{ matrix.prepare }}
+      - name: Test
+        run: cargo test --workspace
       - name: Build
         run: npx tauri build ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
