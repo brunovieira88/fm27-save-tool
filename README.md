@@ -42,7 +42,7 @@ Personal project, not intended for public release.
 | macOS | Yes | Yes | Yes, FM27 27.0.0+2486695 |
 | Windows | Yes | No | Not yet |
 
-The Windows installer (`.exe`) is built by GitHub Actions on every push to `main`. For tagged releases (`v*`) it is also attached to the GitHub release.
+Installers for both platforms (Windows `.exe`, macOS `.dmg`) are built by GitHub Actions when a tag like `v0.1.0` is pushed, and attached to the private GitHub release. The workflow can also be run by hand from the Actions tab.
 
 ## Development
 
