@@ -12,7 +12,7 @@ pub const PROTOCOL_VERSION: u32 = 2;
 pub fn handle(memory: &impl Memory, line: &str) -> String {
     let parts: Vec<&str> = line.split_whitespace().collect();
     let reply = match parts.as_slice() {
-        ["PING"] => Some(format!("OK {} {PROTOCOL_VERSION}", std::process::id())),
+        ["PING"] => Some(format!("OK {} {PROTOCOL_VERSION}", memory.pid())),
         ["FIND", pattern, tolerance] => find(memory, pattern, tolerance),
         ["NEAR", marker, pattern, tolerance] => near(memory, marker, pattern, tolerance),
         ["READ", address, len] => read(memory, address, len),

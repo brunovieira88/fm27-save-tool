@@ -188,13 +188,20 @@ fn is_game_process(name: &str, exe: Option<&Path>) -> bool {
         || exe.is_some_and(|path| path.ends_with(WINDOWS_GAME_EXE) && path.contains(GAME_MARKER))
 }
 
-fn game_is_running() -> bool {
+/// The process id of the running game, if it is open.
+fn game_pid() -> Option<u32> {
     let mut system = System::new();
     let refresh = ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet);
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh);
-    system.processes().values().any(|process| {
-        is_game_process(&process.name().to_string_lossy(), process.exe())
-    })
+    system
+        .processes()
+        .values()
+        .find(|process| is_game_process(&process.name().to_string_lossy(), process.exe()))
+        .map(|process| process.pid().as_u32())
+}
+
+fn game_is_running() -> bool {
+    game_pid().is_some()
 }
 
 fn copy_suffix(lang: &str) -> &'static str {
@@ -484,7 +491,7 @@ async fn live_status() -> Result<LiveStatus, ApiError> {
             connected: connection.is_ok(),
             outdated: connection == Err(LiveError::Outdated),
             game_running: game_is_running(),
-            supported: cfg!(target_os = "macos"),
+            supported: cfg!(any(target_os = "macos", windows)),
         }
     })
     .await
@@ -498,7 +505,9 @@ async fn live_start(app: AppHandle) -> Result<(), ApiError> {
         .resolve("libfm_live.dylib", BaseDirectory::Resource)
         .map_err(|_| internal_error())?;
     spawn_blocking(move || {
-        if game_is_running() {
+        // On macOS the module must be loaded when the game starts. On Windows
+        // the editor connects to a game that is already open.
+        if cfg!(target_os = "macos") && game_is_running() {
             return Err(LiveError::GameOpen.into());
         }
         live::start_game(&module).map_err(ApiError::from)

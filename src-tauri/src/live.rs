@@ -1,26 +1,15 @@
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
-
-use std::io::{BufRead, BufReader, Write};
-#[cfg(unix)]
-use std::os::unix::net::UnixStream;
-#[cfg(not(unix))]
-use std::net::TcpStream as UnixStream; // the editor is macOS-only; never connected elsewhere
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
 
-use fm_live::protocol::PROTOCOL_VERSION;
+use fm_live::memory::Memory;
+use fm_live::protocol::{self, PROTOCOL_VERSION};
 use fm_save::{ATTRIBUTE_COUNT, POSITION_COUNT};
 use serde::{Deserialize, Serialize};
 
 use crate::undo::{self, Change, Snapshot, UndoLog};
 
-const SOCKET_NAME: &str = "fm27-live.sock";
 const STEAM_APP_ID: &str = "4530370";
-const GAME_APP: &str = "Steam/steamapps/common/Football Manager 27/fm.app";
 const UNDO_FILE: &str = "com.brunovieira.fm27savetool/originals.json";
-const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 const BLOCK_LEN: usize = POSITION_COUNT + ATTRIBUTE_COUNT;
 const MARKER_LEN: usize = 8;
 /// Bytes that may differ from the save, for values training has changed.
@@ -62,39 +51,94 @@ impl LiveError {
     }
 }
 
-pub fn socket_path() -> PathBuf {
-    std::env::temp_dir().join(SOCKET_NAME)
-}
-
-fn game_app() -> Option<PathBuf> {
-    Some(dirs::data_dir()?.join(GAME_APP))
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn start_game(_module: &Path) -> Result<(), LiveError> {
-    Err(LiveError::NotInstalled)
-}
-
-/// Starts the game through macOS with the module, leaving its files untouched.
+/// On macOS the module runs inside the game and answers over a local socket.
 #[cfg(target_os = "macos")]
-pub fn start_game(module: &Path) -> Result<(), LiveError> {
-    let app = game_app().filter(|app| app.exists()).ok_or(LiveError::NotInstalled)?;
-    if !module.exists() {
-        return Err(LiveError::NotInstalled);
+mod mac {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+
+    use super::{Link, LiveError, STEAM_APP_ID};
+
+    const SOCKET_NAME: &str = "fm27-live.sock";
+    const GAME_APP: &str = "Steam/steamapps/common/Football Manager 27/fm.app";
+    const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
+
+    fn socket_path() -> PathBuf {
+        std::env::temp_dir().join(SOCKET_NAME)
     }
-    let socket = socket_path();
-    let _ = std::fs::remove_file(&socket);
-    let status = Command::new("/usr/bin/open")
-        .arg("-n")
-        .arg("--env")
-        .arg(format!("DYLD_INSERT_LIBRARIES={}", module.display()))
-        .arg("--env")
-        .arg(format!("SteamAppId={STEAM_APP_ID}"))
-        .arg("--env")
-        .arg(format!("SteamGameId={STEAM_APP_ID}"))
-        .arg("--env")
-        .arg(format!("FM27_LIVE_SOCKET={}", socket.display()))
-        .arg(app)
+
+    fn game_app() -> Option<PathBuf> {
+        Some(dirs::data_dir()?.join(GAME_APP))
+    }
+
+    /// Starts the game through macOS with the module, leaving its files untouched.
+    pub fn start_game(module: &Path) -> Result<(), LiveError> {
+        let app = game_app().filter(|app| app.exists()).ok_or(LiveError::NotInstalled)?;
+        if !module.exists() {
+            return Err(LiveError::NotInstalled);
+        }
+        let socket = socket_path();
+        let _ = std::fs::remove_file(&socket);
+        let status = Command::new("/usr/bin/open")
+            .arg("-n")
+            .arg("--env")
+            .arg(format!("DYLD_INSERT_LIBRARIES={}", module.display()))
+            .arg("--env")
+            .arg(format!("SteamAppId={STEAM_APP_ID}"))
+            .arg("--env")
+            .arg(format!("SteamGameId={STEAM_APP_ID}"))
+            .arg("--env")
+            .arg(format!("FM27_LIVE_SOCKET={}", socket.display()))
+            .arg(app)
+            .status();
+        match status {
+            Ok(status) if status.success() => Ok(()),
+            _ => Err(LiveError::NotInstalled),
+        }
+    }
+
+    pub struct SocketLink {
+        writer: UnixStream,
+        reader: BufReader<UnixStream>,
+    }
+
+    impl SocketLink {
+        pub fn connect() -> Result<Self, LiveError> {
+            let stream = UnixStream::connect(socket_path()).map_err(|_| LiveError::NotConnected)?;
+            stream.set_read_timeout(Some(REPLY_TIMEOUT)).map_err(|_| LiveError::NotConnected)?;
+            let reader = stream.try_clone().map_err(|_| LiveError::NotConnected)?;
+            Ok(Self { writer: stream, reader: BufReader::new(reader) })
+        }
+    }
+
+    impl Link for SocketLink {
+        fn ask(&mut self, line: &str) -> Result<String, LiveError> {
+            writeln!(self.writer, "{line}").map_err(|_| LiveError::NotConnected)?;
+            let mut reply = String::new();
+            self.reader.read_line(&mut reply).map_err(|_| LiveError::NotConnected)?;
+            if reply.is_empty() {
+                return Err(LiveError::NotConnected);
+            }
+            Ok(reply.trim().to_string())
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub use mac::start_game;
+
+/// On Windows the app reads and changes the running game from outside, so the
+/// game is started normally and the editor connects while it is open.
+#[cfg(windows)]
+pub fn start_game(_module: &std::path::Path) -> Result<(), LiveError> {
+    if crate::game_pid().is_some() {
+        return Ok(());
+    }
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "start", "", &format!("steam://rungameid/{STEAM_APP_ID}")])
         .status();
     match status {
         Ok(status) if status.success() => Ok(()),
@@ -102,36 +146,55 @@ pub fn start_game(module: &Path) -> Result<(), LiveError> {
     }
 }
 
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn start_game(_module: &std::path::Path) -> Result<(), LiveError> {
+    Err(LiveError::NotInstalled)
+}
+
+/// One request and its reply, in the module's text protocol.
+trait Link {
+    fn ask(&mut self, line: &str) -> Result<String, LiveError>;
+}
+
+/// Answers requests here, with the protocol code the macOS module also runs.
+struct ProtocolLink<M: Memory>(M);
+
+impl<M: Memory> Link for ProtocolLink<M> {
+    fn ask(&mut self, line: &str) -> Result<String, LiveError> {
+        Ok(protocol::handle(&self.0, line))
+    }
+}
+
 struct Client {
-    writer: UnixStream,
-    reader: BufReader<UnixStream>,
+    link: Box<dyn Link>,
 }
 
 impl Client {
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     fn connect() -> Result<Self, LiveError> {
-        Self::over(UnixStream::connect(socket_path()).map_err(|_| LiveError::NotConnected)?)
+        Ok(Self { link: Box::new(mac::SocketLink::connect()?) })
     }
 
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    fn connect() -> Result<Self, LiveError> {
+        let memory = crate::game_pid()
+            .and_then(fm_live::memory::ProcessMemory::open)
+            .ok_or(LiveError::NotConnected)?;
+        Ok(Self::over(memory))
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     fn connect() -> Result<Self, LiveError> {
         Err(LiveError::NotConnected)
     }
 
-    fn over(stream: UnixStream) -> Result<Self, LiveError> {
-        stream.set_read_timeout(Some(REPLY_TIMEOUT)).map_err(|_| LiveError::NotConnected)?;
-        let reader = stream.try_clone().map_err(|_| LiveError::NotConnected)?;
-        Ok(Self { writer: stream, reader: BufReader::new(reader) })
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    fn over(memory: impl Memory + 'static) -> Self {
+        Self { link: Box::new(ProtocolLink(memory)) }
     }
 
     fn ask(&mut self, line: &str) -> Result<String, LiveError> {
-        writeln!(self.writer, "{line}").map_err(|_| LiveError::NotConnected)?;
-        let mut reply = String::new();
-        self.reader.read_line(&mut reply).map_err(|_| LiveError::NotConnected)?;
-        if reply.is_empty() {
-            return Err(LiveError::NotConnected);
-        }
-        Ok(reply.trim().to_string())
+        self.link.ask(line)
     }
 
     fn read(&mut self, address: u64, len: usize) -> Result<Vec<u8>, LiveError> {
@@ -551,13 +614,11 @@ fn restore_with(
     Ok(result)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use fm_live::memory::{Memory, Region};
-    use fm_live::protocol;
+    use fm_live::memory::Region;
     use std::sync::Arc;
-    use std::thread;
 
     #[test]
     fn tells_objects_from_snapshots() {
@@ -654,16 +715,25 @@ mod tests {
         Arc::new(FakeGame { bytes: Mutex::new(bytes) })
     }
 
+    /// The test keeps its own handle on the game to check what changed.
+    struct Shared(Arc<FakeGame>);
+
+    impl Memory for Shared {
+        fn data_regions(&self) -> Vec<Region> {
+            self.0.data_regions()
+        }
+
+        fn read(&self, address: u64, buffer: &mut [u8]) -> bool {
+            self.0.read(address, buffer)
+        }
+
+        fn write(&self, address: u64, bytes: &[u8]) -> bool {
+            self.0.write(address, bytes)
+        }
+    }
+
     fn connect(game: &Arc<FakeGame>) -> Client {
-        let (ours, theirs) = UnixStream::pair().unwrap();
-        let game = Arc::clone(game);
-        thread::spawn(move || {
-            let mut writer = theirs.try_clone().unwrap();
-            for line in BufReader::new(theirs).lines().map_while(Result::ok) {
-                writeln!(writer, "{}", protocol::handle(&*game, &line)).unwrap();
-            }
-        });
-        Client::over(ours).unwrap()
+        Client::over(Shared(Arc::clone(game)))
     }
 
     fn session_in(folder: &tempfile::TempDir, client: &mut Client) -> LiveSession {

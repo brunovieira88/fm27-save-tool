@@ -24,7 +24,7 @@ The app is not signed, so the first time you open it:
 
 You can also search and filter players in the app.
 
-**macOS only:** press **Open FM27 with editor** to edit players while the game is running.
+To edit players while the game is running, press **Open FM27 with editor**. On Windows, if FM27 is already open, the editor connects by itself.
 
 ## Development
 

@@ -17,10 +17,153 @@ pub trait Memory {
     fn data_regions(&self) -> Vec<Region>;
     fn read(&self, address: u64, buffer: &mut [u8]) -> bool;
     fn write(&self, address: u64, bytes: &[u8]) -> bool;
+
+    /// The process whose memory this is.
+    fn pid(&self) -> u32 {
+        std::process::id()
+    }
 }
 
 #[cfg(target_os = "macos")]
 pub use process::ProcessMemory;
+
+#[cfg(windows)]
+pub use windows_process::ProcessMemory;
+
+/// The memory of another process on Windows, which the system lets a program
+/// of the same user read and change from outside, so nothing is injected.
+#[cfg(windows)]
+mod windows_process {
+    use super::{Memory, Region};
+    use std::ffi::c_void;
+    use std::mem::{size_of, MaybeUninit};
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
+    use windows_sys::Win32::System::Memory::{
+        VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_READWRITE,
+        PAGE_WRITECOPY,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ,
+        PROCESS_VM_WRITE,
+    };
+
+    pub struct ProcessMemory {
+        handle: HANDLE,
+        pid: u32,
+    }
+
+    // The handle is only used through the system calls, which are thread safe.
+    unsafe impl Send for ProcessMemory {}
+
+    impl ProcessMemory {
+        pub fn open(pid: u32) -> Option<Self> {
+            let access =
+                PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION;
+            let handle = unsafe { OpenProcess(access, 0, pid) };
+            (!handle.is_null()).then_some(Self { handle, pid })
+        }
+
+        fn query(&self, address: u64) -> Option<MEMORY_BASIC_INFORMATION> {
+            let mut info = MaybeUninit::<MEMORY_BASIC_INFORMATION>::zeroed();
+            let written = unsafe {
+                VirtualQueryEx(
+                    self.handle,
+                    address as *const c_void,
+                    info.as_mut_ptr(),
+                    size_of::<MEMORY_BASIC_INFORMATION>(),
+                )
+            };
+            (written != 0).then(|| unsafe { info.assume_init() })
+        }
+    }
+
+    impl Drop for ProcessMemory {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.handle) };
+        }
+    }
+
+    /// Committed, writable and not code, like the macOS rule.
+    fn is_data(info: &MEMORY_BASIC_INFORMATION) -> bool {
+        let writable = info.Protect & (PAGE_READWRITE | PAGE_WRITECOPY) != 0;
+        info.State == MEM_COMMIT && writable && info.Protect & PAGE_GUARD == 0
+    }
+
+    impl Memory for ProcessMemory {
+        fn data_regions(&self) -> Vec<Region> {
+            let mut regions = Vec::new();
+            let mut address = 0u64;
+            while let Some(info) = self.query(address) {
+                let start = info.BaseAddress as u64;
+                let len = info.RegionSize as u64;
+                if len == 0 {
+                    break;
+                }
+                if is_data(&info) {
+                    regions.push(Region { start, len });
+                }
+                address = start + len;
+            }
+            regions
+        }
+
+        fn read(&self, address: u64, buffer: &mut [u8]) -> bool {
+            let mut copied = 0usize;
+            let ok = unsafe {
+                ReadProcessMemory(
+                    self.handle,
+                    address as *const c_void,
+                    buffer.as_mut_ptr() as *mut c_void,
+                    buffer.len(),
+                    &mut copied,
+                )
+            };
+            ok != 0 && copied == buffer.len()
+        }
+
+        fn write(&self, address: u64, bytes: &[u8]) -> bool {
+            let mut copied = 0usize;
+            let ok = unsafe {
+                WriteProcessMemory(
+                    self.handle,
+                    address as *const c_void,
+                    bytes.as_ptr() as *const c_void,
+                    bytes.len(),
+                    &mut copied,
+                )
+            };
+            ok != 0 && copied == bytes.len()
+        }
+
+        fn pid(&self) -> u32 {
+            self.pid
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn reads_and_writes_its_own_memory() {
+            let memory = ProcessMemory::open(std::process::id()).expect("open own process");
+            let mut data = vec![7u8; 4096];
+            let address = data.as_mut_ptr() as u64;
+            let regions = memory.data_regions();
+            assert!(regions.iter().any(|region| region.contains(address, data.len() as u64)));
+
+            let mut read = [0u8; 4];
+            assert!(memory.read(address, &mut read));
+            assert_eq!(read, [7; 4]);
+
+            assert!(memory.write(address, &[1, 2, 3, 4]));
+            assert_eq!(std::hint::black_box(&data)[..4], [1, 2, 3, 4]);
+            assert_eq!(memory.pid(), std::process::id());
+        }
+    }
+}
 
 #[cfg(target_os = "macos")]
 mod process {
