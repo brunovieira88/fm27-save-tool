@@ -1,5 +1,10 @@
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
+#[cfg(not(unix))]
+use std::net::TcpStream as UnixStream; // the editor is macOS-only; never connected elsewhere
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -65,7 +70,13 @@ fn game_app() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(GAME_APP))
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn start_game(_module: &Path) -> Result<(), LiveError> {
+    Err(LiveError::NotInstalled)
+}
+
 /// Starts the game through macOS with the module, leaving its files untouched.
+#[cfg(target_os = "macos")]
 pub fn start_game(module: &Path) -> Result<(), LiveError> {
     let app = game_app().filter(|app| app.exists()).ok_or(LiveError::NotInstalled)?;
     if !module.exists() {
@@ -97,8 +108,14 @@ struct Client {
 }
 
 impl Client {
+    #[cfg(unix)]
     fn connect() -> Result<Self, LiveError> {
         Self::over(UnixStream::connect(socket_path()).map_err(|_| LiveError::NotConnected)?)
+    }
+
+    #[cfg(not(unix))]
+    fn connect() -> Result<Self, LiveError> {
+        Err(LiveError::NotConnected)
     }
 
     fn over(stream: UnixStream) -> Result<Self, LiveError> {
@@ -534,7 +551,7 @@ fn restore_with(
     Ok(result)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use fm_live::memory::{Memory, Region};

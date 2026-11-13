@@ -473,6 +473,7 @@ struct LiveStatus {
     connected: bool,
     outdated: bool,
     game_running: bool,
+    supported: bool,
 }
 
 #[tauri::command]
@@ -483,6 +484,7 @@ async fn live_status() -> Result<LiveStatus, ApiError> {
             connected: connection.is_ok(),
             outdated: connection == Err(LiveError::Outdated),
             game_running: game_is_running(),
+            supported: cfg!(target_os = "macos"),
         }
     })
     .await

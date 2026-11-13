@@ -29,7 +29,7 @@ A app não tem certificado pago, por isso o sistema mostra um aviso.
 Projeto de uso pessoal, não destinado a publicação.
 
 - **macOS:** núcleo testado com saves reais do FM27 27.0.0+2486695.
-- **Windows:** ainda não testado com um save real.
+- **Windows:** o instalador (`.exe`) é gerado no GitHub. Só tem a cópia do save com atributos visíveis e a consulta de jogadores; o editor ao vivo é só para macOS. Ainda não testado com um save real.
 
 ## Desenvolvimento
 

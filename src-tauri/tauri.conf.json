@@ -23,9 +23,6 @@
   },
   "bundle": {
     "active": true,
-    "resources": {
-      "../target/release/libfm_live.dylib": "libfm_live.dylib"
-    },
     "targets": ["dmg", "nsis"],
     "icon": [
       "icons/32x32.png",

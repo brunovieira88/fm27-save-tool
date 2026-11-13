@@ -1,16 +1,3 @@
-use std::mem::{size_of, MaybeUninit};
-
-use mach2::kern_return::KERN_SUCCESS;
-use mach2::message::mach_msg_type_number_t;
-use mach2::port::mach_port_t;
-use mach2::traps::mach_task_self;
-use mach2::vm::{mach_vm_read_overwrite, mach_vm_region, mach_vm_write};
-use mach2::vm_prot::{VM_PROT_EXECUTE, VM_PROT_READ, VM_PROT_WRITE};
-use mach2::vm_region::{
-    vm_region_basic_info_64, vm_region_info_t, VM_REGION_BASIC_INFO_64,
-};
-use mach2::vm_types::{mach_vm_address_t, mach_vm_size_t};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Region {
     pub start: u64,
@@ -32,74 +19,94 @@ pub trait Memory {
     fn write(&self, address: u64, bytes: &[u8]) -> bool;
 }
 
-/// The memory of the process this module runs in. The kernel performs each
-/// copy, so a region that disappears returns an error instead of crashing.
-pub struct ProcessMemory {
-    task: mach_port_t,
-}
+#[cfg(target_os = "macos")]
+pub use process::ProcessMemory;
 
-impl ProcessMemory {
-    pub fn current() -> Self {
-        Self { task: unsafe { mach_task_self() } }
+#[cfg(target_os = "macos")]
+mod process {
+    use super::{Memory, Region};
+    use std::mem::{size_of, MaybeUninit};
+
+    use mach2::kern_return::KERN_SUCCESS;
+    use mach2::message::mach_msg_type_number_t;
+    use mach2::port::mach_port_t;
+    use mach2::traps::mach_task_self;
+    use mach2::vm::{mach_vm_read_overwrite, mach_vm_region, mach_vm_write};
+    use mach2::vm_prot::{VM_PROT_EXECUTE, VM_PROT_READ, VM_PROT_WRITE};
+    use mach2::vm_region::{
+        vm_region_basic_info_64, vm_region_info_t, VM_REGION_BASIC_INFO_64,
+    };
+    use mach2::vm_types::{mach_vm_address_t, mach_vm_size_t};
+
+    /// The memory of the process this module runs in. The kernel performs each
+    /// copy, so a region that disappears returns an error instead of crashing.
+    pub struct ProcessMemory {
+        task: mach_port_t,
     }
 
-    fn next_region(&self, from: u64) -> Option<(Region, i32)> {
-        let mut address: mach_vm_address_t = from;
-        let mut len: mach_vm_size_t = 0;
-        let mut info = MaybeUninit::<vm_region_basic_info_64>::zeroed();
-        let mut count = (size_of::<vm_region_basic_info_64>() / size_of::<i32>()) as mach_msg_type_number_t;
-        let mut object: mach_port_t = 0;
-        let result = unsafe {
-            mach_vm_region(
-                self.task,
-                &mut address,
-                &mut len,
-                VM_REGION_BASIC_INFO_64,
-                info.as_mut_ptr() as vm_region_info_t,
-                &mut count,
-                &mut object,
-            )
-        };
-        if result != KERN_SUCCESS {
-            return None;
+    impl ProcessMemory {
+        pub fn current() -> Self {
+            Self { task: unsafe { mach_task_self() } }
         }
-        let protection = unsafe { info.assume_init() }.protection;
-        Some((Region { start: address, len }, protection))
-    }
-}
 
-impl Memory for ProcessMemory {
-    fn data_regions(&self) -> Vec<Region> {
-        let wanted = VM_PROT_READ | VM_PROT_WRITE;
-        let mut regions = Vec::new();
-        let mut address = 0;
-        while let Some((region, protection)) = self.next_region(address) {
-            if protection & wanted == wanted && protection & VM_PROT_EXECUTE == 0 {
-                regions.push(region);
+        fn next_region(&self, from: u64) -> Option<(Region, i32)> {
+            let mut address: mach_vm_address_t = from;
+            let mut len: mach_vm_size_t = 0;
+            let mut info = MaybeUninit::<vm_region_basic_info_64>::zeroed();
+            let mut count = (size_of::<vm_region_basic_info_64>() / size_of::<i32>()) as mach_msg_type_number_t;
+            let mut object: mach_port_t = 0;
+            let result = unsafe {
+                mach_vm_region(
+                    self.task,
+                    &mut address,
+                    &mut len,
+                    VM_REGION_BASIC_INFO_64,
+                    info.as_mut_ptr() as vm_region_info_t,
+                    &mut count,
+                    &mut object,
+                )
+            };
+            if result != KERN_SUCCESS {
+                return None;
             }
-            address = region.start + region.len;
+            let protection = unsafe { info.assume_init() }.protection;
+            Some((Region { start: address, len }, protection))
         }
-        regions
     }
 
-    fn read(&self, address: u64, buffer: &mut [u8]) -> bool {
-        let mut copied: mach_vm_size_t = 0;
-        let result = unsafe {
-            mach_vm_read_overwrite(
-                self.task,
-                address,
-                buffer.len() as mach_vm_size_t,
-                buffer.as_mut_ptr() as mach_vm_address_t,
-                &mut copied,
-            )
-        };
-        result == KERN_SUCCESS && copied == buffer.len() as mach_vm_size_t
-    }
+    impl Memory for ProcessMemory {
+        fn data_regions(&self) -> Vec<Region> {
+            let wanted = VM_PROT_READ | VM_PROT_WRITE;
+            let mut regions = Vec::new();
+            let mut address = 0;
+            while let Some((region, protection)) = self.next_region(address) {
+                if protection & wanted == wanted && protection & VM_PROT_EXECUTE == 0 {
+                    regions.push(region);
+                }
+                address = region.start + region.len;
+            }
+            regions
+        }
 
-    fn write(&self, address: u64, bytes: &[u8]) -> bool {
-        let result = unsafe {
-            mach_vm_write(self.task, address, bytes.as_ptr() as usize, bytes.len() as u32)
-        };
-        result == KERN_SUCCESS
+        fn read(&self, address: u64, buffer: &mut [u8]) -> bool {
+            let mut copied: mach_vm_size_t = 0;
+            let result = unsafe {
+                mach_vm_read_overwrite(
+                    self.task,
+                    address,
+                    buffer.len() as mach_vm_size_t,
+                    buffer.as_mut_ptr() as mach_vm_address_t,
+                    &mut copied,
+                )
+            };
+            result == KERN_SUCCESS && copied == buffer.len() as mach_vm_size_t
+        }
+
+        fn write(&self, address: u64, bytes: &[u8]) -> bool {
+            let result = unsafe {
+                mach_vm_write(self.task, address, bytes.as_ptr() as usize, bytes.len() as u32)
+            };
+            result == KERN_SUCCESS
+        }
     }
 }

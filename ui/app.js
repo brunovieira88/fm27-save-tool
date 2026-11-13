@@ -204,6 +204,7 @@ let searchTurn = 0;
 let shownPlayers = 0;
 let clubs = [];
 let liveConnected = false;
+let liveSupported = null;
 let changes = new Map();
 let currentPlayer = null;
 let editing = null;
@@ -592,6 +593,7 @@ async function restore(address) {
 }
 
 function showLive() {
+  el("live").hidden = liveSupported === false;
   el("live").textContent = liveConnected ? text.liveOn : text.liveStart;
   el("live").disabled = liveConnected;
   if (currentPlayer && !editing) showPlayer(currentPlayer);
@@ -599,6 +601,10 @@ function showLive() {
 
 async function checkLive() {
   const status = await invoke("live_status");
+  if (status.supported !== liveSupported) {
+    liveSupported = status.supported;
+    showLive();
+  }
   if (status.outdated) fail({ code: "live_outdated" });
   if (status.connected !== liveConnected) {
     liveConnected = status.connected;
