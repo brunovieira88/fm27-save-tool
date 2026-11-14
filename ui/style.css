@@ -161,6 +161,20 @@ select { padding: 0 6px; }
 
 .edit-actions { display: flex; gap: 16px; align-items: center; margin-top: 20px; }
 
+.contract { max-width: 420px; margin-bottom: 22px; }
+
+.contract h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--ink); }
+
+.edit-input.edit-wide { width: 110px; }
+
+.edit-input.edit-date { width: 130px; text-align: left; }
+
+.clause-fields { display: flex; gap: 8px; align-items: center; }
+
+.clause-param { display: flex; gap: 4px; align-items: center; }
+
+.edit-input.edit-select { width: auto; max-width: 240px; text-align: left; }
+
 h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 
 .meta { margin: 0 0 18px; color: var(--secondary); }

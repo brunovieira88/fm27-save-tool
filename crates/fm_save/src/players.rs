@@ -87,25 +87,42 @@ pub struct Player {
     pub not_for_sale: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Database {
+    pub players: Vec<Player>,
+    /// Euros per pound. The game keeps money in pounds.
+    pub euro_rate: Option<f32>,
+}
+
 /// Reads the player database without changing the save.
-pub fn read_players(path: &Path) -> Result<Vec<Player>, SaveError> {
+pub fn read_database(path: &Path) -> Result<Database, SaveError> {
     let mut reader = BufReader::new(File::open(path)?);
     let index = Index::read(&mut reader)?;
     let entry = index
         .find("game_db", ".dat")
         .ok_or(SaveError::UnknownFormat("game_db block"))?;
     let db = index.read_block(&mut reader, entry)?;
-    let players = parse_players(&db);
-    if players.len() < MIN_PLAYERS {
+    let database = parse_database(&db);
+    if database.players.len() < MIN_PLAYERS {
         return Err(SaveError::UnknownFormat("player records"));
     }
-    Ok(players)
+    Ok(database)
 }
 
+pub fn read_players(path: &Path) -> Result<Vec<Player>, SaveError> {
+    read_database(path).map(|database| database.players)
+}
+
+#[cfg(test)]
 pub(crate) fn parse_players(db: &[u8]) -> Vec<Player> {
+    parse_database(db).players
+}
+
+pub(crate) fn parse_database(db: &[u8]) -> Database {
     let tables = name_tables(db);
     let blocks = find_blocks(db);
-    let reference = Reference { tables, euro_rate: find_euro_rate(db), clubs: club_names(db) };
+    let euro_rate = find_euro_rate(db);
+    let reference = Reference { tables, euro_rate, clubs: club_names(db) };
     let mut players: Vec<Player> = blocks
         .iter()
         .enumerate()
@@ -115,7 +132,7 @@ pub(crate) fn parse_players(db: &[u8]) -> Vec<Player> {
         })
         .collect();
     set_ages(&mut players);
-    players
+    Database { players, euro_rate }
 }
 
 struct Reference {
@@ -552,6 +569,12 @@ mod tests {
         let birth = GameDate { day: 213, year: 2001 };
         assert_eq!(age_on(birth, GameDate { day: 226, year: 2026 }), 25);
         assert_eq!(age_on(birth, GameDate { day: 200, year: 2026 }), 24);
+    }
+
+    #[test]
+    fn reports_the_euro_rate() {
+        let database = parse_database(&database(&[player_record(146, 155, NO_NAME)]));
+        assert_eq!(database.euro_rate, Some(1.5));
     }
 
     #[test]

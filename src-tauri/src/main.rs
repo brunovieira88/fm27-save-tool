@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod contract;
 mod live;
 mod nations;
 mod undo;
@@ -12,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 use fm_save::{
-    analyze, create_visible_copy, plays_any, read_players, stat_value, AbilityModel, Condition,
+    analyze, create_visible_copy, plays_any, read_database, stat_value, AbilityModel, Condition,
     GameDate, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
     STAT_WAGE,
 };
@@ -280,6 +281,8 @@ struct LoadedPlayers {
     model: AbilityModel,
     clubs: Vec<String>,
     club_keys: HashSet<String>,
+    /// Euros per pound, for money the game keeps in pounds.
+    euro_rate: Option<f32>,
 }
 
 struct PlayerEntry {
@@ -320,8 +323,10 @@ fn search_text(player: &Player) -> String {
 
 fn load_from_save(path: String) -> Result<LoadedPlayers, SaveError> {
     let modified = modified_ms(Path::new(&path));
-    let players = read_players(Path::new(&path))?;
-    Ok(prepare(path, modified, players))
+    let database = read_database(Path::new(&path))?;
+    let mut loaded = prepare(path, modified, database.players);
+    loaded.euro_rate = database.euro_rate;
+    Ok(loaded)
 }
 
 fn prepare(path: String, modified: u64, players: Vec<Player>) -> LoadedPlayers {
@@ -337,7 +342,8 @@ fn prepare(path: String, modified: u64, players: Vec<Player>) -> LoadedPlayers {
         })
         .collect();
     players.sort_by_key(|entry| std::cmp::Reverse(entry.player.current_ability));
-    LoadedPlayers { path, modified, players, model, clubs: clubs.into_iter().collect(), club_keys }
+    let clubs = clubs.into_iter().collect();
+    LoadedPlayers { path, modified, players, model, clubs, club_keys, euro_rate: None }
 }
 
 #[derive(Debug, Deserialize)]
@@ -516,6 +522,14 @@ async fn live_start(app: AppHandle) -> Result<(), ApiError> {
     .map_err(|_| internal_error())?
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocatedPlayer {
+    #[serde(flatten)]
+    player: LivePlayer,
+    euro_rate: Option<f32>,
+}
+
 #[tauri::command]
 async fn live_locate(
     key: String,
@@ -523,13 +537,17 @@ async fn live_locate(
     attributes: Vec<u8>,
     store: State<'_, PlayerStore>,
     session: State<'_, Arc<LiveSession>>,
-) -> Result<LivePlayer, ApiError> {
+) -> Result<LocatedPlayer, ApiError> {
     let block = player_block(&positions, &attributes);
     let candidates = learning_blocks(&store);
+    let euro_rate = store.current().and_then(|loaded| loaded.euro_rate);
     let session = Arc::clone(&session);
-    spawn_blocking(move || live::locate(&session, &key, &block, &candidates).map_err(ApiError::from))
-        .await
-        .map_err(|_| internal_error())?
+    let player = spawn_blocking(move || {
+        live::locate(&session, &key, &block, &candidates).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())??;
+    Ok(LocatedPlayer { player, euro_rate })
 }
 
 #[tauri::command]

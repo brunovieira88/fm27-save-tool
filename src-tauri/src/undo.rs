@@ -4,6 +4,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::contract;
+
 /// Bytes that may differ from what was recorded, for values the game changed
 /// since. More than this means the memory no longer holds the same player.
 const RESTORE_TOLERANCE: usize = 24;
@@ -17,6 +19,16 @@ pub struct Snapshot {
     pub peak: u8,
 }
 
+/// A contract the editor changed. The vtable confirms the object is still a
+/// contract when it is put back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractChange {
+    pub address: u64,
+    pub vtable: Vec<u8>,
+    pub original: contract::Values,
+    pub applied: contract::Values,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Change {
     pub key: String,
@@ -24,6 +36,31 @@ pub struct Change {
     pub address: u64,
     pub original: Snapshot,
     pub applied: Snapshot,
+    /// Logs from before contracts could be edited have none.
+    #[serde(default)]
+    pub contract: Option<ContractChange>,
+}
+
+impl Change {
+    fn changes_something(&self) -> bool {
+        self.original != self.applied || self.contract.is_some()
+    }
+}
+
+/// Keeps the first original of a contract and adds what later edits applied.
+fn record_contract(known: &mut Option<ContractChange>, change: Option<ContractChange>) {
+    let Some(change) = change else {
+        return;
+    };
+    match known {
+        Some(known) if known.address == change.address => {
+            known.applied = contract::merge(&known.applied, &change.original, &change.applied);
+        }
+        _ => *known = Some(change),
+    }
+    if known.as_ref().is_some_and(|known| known.original == known.applied) {
+        *known = None;
+    }
 }
 
 /// What was changed in one run of the game. Addresses mean nothing in another
@@ -74,10 +111,16 @@ impl UndoLog {
                 applied.current = merged(applied.current, before.current, after.current);
                 applied.potential = merged(applied.potential, before.potential, after.potential);
                 applied.peak = merged(applied.peak, before.peak, after.peak);
+                record_contract(&mut known.contract, change.contract);
             }
-            None => self.changes.push(change),
+            None => {
+                let mut change = change;
+                let contract = change.contract.take();
+                record_contract(&mut change.contract, contract);
+                self.changes.push(change);
+            }
         }
-        self.changes.retain(|known| known.original != known.applied);
+        self.changes.retain(Change::changes_something);
     }
 
     pub fn forget(&mut self, address: u64) {
@@ -116,7 +159,67 @@ mod tests {
     }
 
     fn change(address: u64, original: Snapshot, applied: Snapshot) -> Change {
-        Change { key: "Otamendi".into(), name: "Otamendi".into(), address, original, applied }
+        Change {
+            key: "Otamendi".into(),
+            name: "Otamendi".into(),
+            address,
+            original,
+            applied,
+            contract: None,
+        }
+    }
+
+    fn contract_values(wage: u32) -> contract::Values {
+        let date = contract::Date { year: 2030, day: 182 };
+        contract::Values { wage, start: date, end: Some(date), joined: date, status: 2, clauses: Vec::new() }
+    }
+
+    fn contract_change(original: u32, applied: u32) -> Option<ContractChange> {
+        Some(ContractChange {
+            address: 0x5000,
+            vtable: vec![2; 8],
+            original: contract_values(original),
+            applied: contract_values(applied),
+        })
+    }
+
+    #[test]
+    fn reads_a_log_from_before_contracts() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("originals.json");
+        let old = r#"{"pid":"1","marker":[1],"changes":[{"key":"k","name":"n","address":4096,
+            "original":{"block":[1],"current":1,"potential":2,"peak":1},
+            "applied":{"block":[2],"current":1,"potential":2,"peak":1}}]}"#;
+        fs::write(&path, old).unwrap();
+        let log = UndoLog::load(&path);
+        assert_eq!(log.changes.len(), 1);
+        assert_eq!(log.changes[0].contract, None);
+    }
+
+    #[test]
+    fn records_a_contract_edit_alone() {
+        let mut log = UndoLog::for_game("1".into(), vec![1; 8]);
+        let mut only_contract = change(0x1000, snapshot(60, 150), snapshot(60, 150));
+        only_contract.contract = contract_change(100, 200);
+        log.record(only_contract);
+        assert_eq!(log.changes.len(), 1);
+        let mut back = change(0x1000, snapshot(60, 150), snapshot(60, 150));
+        back.contract = contract_change(200, 100);
+        log.record(back);
+        assert!(log.changes.is_empty());
+    }
+
+    #[test]
+    fn keeps_the_first_contract_original_across_edits() {
+        let mut log = UndoLog::for_game("1".into(), vec![1; 8]);
+        let mut first = change(0x1000, snapshot(60, 150), edited(2, 80));
+        first.contract = contract_change(100, 200);
+        log.record(first);
+        let mut second = change(0x1000, edited(2, 80), edited(2, 80));
+        second.contract = contract_change(200, 300);
+        log.record(second);
+        let contract = log.changes[0].contract.as_ref().unwrap();
+        assert_eq!((contract.original.wage, contract.applied.wage), (100, 300));
     }
 
     fn edited(index: usize, value: u8) -> Snapshot {

@@ -6,7 +6,8 @@ use fm_live::protocol::{self, PROTOCOL_VERSION};
 use fm_save::{ATTRIBUTE_COUNT, POSITION_COUNT};
 use serde::{Deserialize, Serialize};
 
-use crate::undo::{self, Change, Snapshot, UndoLog};
+use crate::contract::{self, Layout, Values};
+use crate::undo::{self, Change, ContractChange, Snapshot, UndoLog};
 
 const STEAM_APP_ID: &str = "4530370";
 const UNDO_FILE: &str = "com.brunovieira.fm27savetool/originals.json";
@@ -272,10 +273,17 @@ fn pick_match(reply: &str) -> Result<u64, LiveError> {
     }
 }
 
-/// Remembers the marker of the running game, which changes on every launch,
+/// What was learned about one run of the game.
+struct GameRun {
+    pid: String,
+    marker: Vec<u8>,
+    contract_vtable: Option<Vec<u8>>,
+}
+
+/// Remembers the markers of the running game, which change on every launch,
 /// and what the app changed in it.
 pub struct LiveSession {
-    game: Mutex<Option<(String, Vec<u8>)>>,
+    game: Mutex<Option<GameRun>>,
     undo: Mutex<UndoLog>,
     undo_path: PathBuf,
 }
@@ -292,12 +300,29 @@ impl LiveSession {
 
     fn cached(&self, pid: &str) -> Option<Vec<u8>> {
         let session = self.game.lock().ok()?;
-        session.as_ref().filter(|(known, _)| known == pid).map(|(_, marker)| marker.clone())
+        session.as_ref().filter(|run| run.pid == pid).map(|run| run.marker.clone())
     }
 
     fn remember(&self, pid: String, marker: Vec<u8>) {
         if let Ok(mut session) = self.game.lock() {
-            *session = Some((pid, marker));
+            let contract_vtable = session
+                .take()
+                .filter(|run| run.pid == pid && run.marker == marker)
+                .and_then(|run| run.contract_vtable);
+            *session = Some(GameRun { pid, marker, contract_vtable });
+        }
+    }
+
+    fn contract_vtable(&self, pid: &str) -> Option<Vec<u8>> {
+        let session = self.game.lock().ok()?;
+        session.as_ref().filter(|run| run.pid == pid).and_then(|run| run.contract_vtable.clone())
+    }
+
+    fn remember_contract(&self, pid: &str, vtable: Vec<u8>) {
+        if let Ok(mut session) = self.game.lock() {
+            if let Some(run) = session.as_mut().filter(|run| run.pid == pid) {
+                run.contract_vtable = Some(vtable);
+            }
         }
     }
 
@@ -345,12 +370,27 @@ fn learn_marker(client: &mut Client, block: &[u8]) -> Result<Vec<u8>, LiveError>
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LiveContract {
+    address: String,
+    /// How many bonuses and clauses fit without the game making room.
+    capacity: usize,
+    /// The contract type's code, shown but not edited.
+    kind: u8,
+    #[serde(flatten)]
+    values: Values,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LivePlayer {
     address: String,
     positions: Vec<u8>,
     attributes: Vec<u8>,
     current_ability: u16,
     potential_ability: u16,
+    /// Missing for players without a contract, or when the object does not
+    /// look like a contract.
+    contract: Option<LiveContract>,
 }
 
 impl LivePlayer {
@@ -361,6 +401,76 @@ impl LivePlayer {
             attributes: state.block[POSITION_COUNT..].to_vec(),
             current_ability: state.current,
             potential_ability: state.potential,
+            contract: None,
+        }
+    }
+}
+
+/// A contract in the running game, as read just now.
+struct FoundContract {
+    address: u64,
+    layout: Layout,
+    values: Values,
+}
+
+impl FoundContract {
+    fn view(&self) -> LiveContract {
+        LiveContract {
+            address: format!("{:x}", self.address),
+            capacity: self.layout.capacity(),
+            kind: self.layout.kind,
+            values: self.values.clone(),
+        }
+    }
+}
+
+fn read_u64(client: &mut Client, address: u64) -> Result<u64, LiveError> {
+    let bytes = client.read(address, 8)?;
+    Ok(u64::from_le_bytes(bytes.try_into().map_err(|_| LiveError::Changed)?))
+}
+
+fn read_contract_at(client: &mut Client, address: u64) -> Result<FoundContract, LiveError> {
+    let layout = Layout::read(&client.read(address, contract::LEN)?).ok_or(LiveError::Changed)?;
+    let count = layout.clause_count();
+    let clauses = if count == 0 {
+        Vec::new()
+    } else {
+        contract::read_clauses(&client.read(layout.clauses_begin, count * contract::CLAUSE_LEN)?)
+    };
+    let values = layout.values(clauses);
+    Ok(FoundContract { address, layout, values })
+}
+
+fn points_to_object(client: &mut Client, address: u64) -> bool {
+    address != 0 && client.read(address, MARKER_LEN).is_ok_and(|vtable| is_object_marker(&vtable))
+}
+
+/// The first contract seen in a run teaches the contract vtable: it must
+/// itself look like one, and point to a person and a club. The club can differ
+/// from the save, for reserve teams, loans and transfers since. Later
+/// contracts must share the vtable.
+fn read_contract(
+    client: &mut Client,
+    session: &LiveSession,
+    pid: &str,
+    player: u64,
+) -> Result<FoundContract, LiveError> {
+    let address = read_u64(client, player + contract::POINTER_OFFSET)?;
+    if address == 0 {
+        return Err(LiveError::NotFound);
+    }
+    let found = read_contract_at(client, address)?;
+    match session.contract_vtable(pid) {
+        Some(vtable) if vtable == found.layout.vtable => Ok(found),
+        Some(_) => Err(LiveError::Changed),
+        None => {
+            let linked = points_to_object(client, found.layout.person)
+                && points_to_object(client, found.layout.club);
+            if !is_object_marker(&found.layout.vtable) || !linked {
+                return Err(LiveError::NotFound);
+            }
+            session.remember_contract(pid, found.layout.vtable.clone());
+            Ok(found)
         }
     }
 }
@@ -450,7 +560,9 @@ fn locate_with(
             fm_live::hex::encode(block)
         ))?)?,
     };
-    Ok(LivePlayer::new(address, &read_state(client, address)?))
+    let mut player = LivePlayer::new(address, &read_state(client, address)?);
+    player.contract = read_contract(client, session, &pid, address).ok().map(|found| found.view());
+    Ok(player)
 }
 
 #[derive(Debug, Deserialize)]
@@ -465,6 +577,39 @@ pub struct LiveEdit {
     potential_before: u16,
     current_after: u16,
     potential_after: u16,
+    #[serde(default)]
+    contract: Option<ContractEdit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractEdit {
+    address: String,
+    before: Values,
+    after: Values,
+}
+
+/// The writes that take a contract from what the game holds to `target`.
+fn contract_writes(
+    client: &mut Client,
+    found: &FoundContract,
+    target: &Values,
+) -> Result<Vec<contract::Write>, LiveError> {
+    if !contract::is_valid_change(&found.layout, target) {
+        return Err(LiveError::Changed);
+    }
+    let added = target.clauses.len().saturating_sub(found.values.clauses.len());
+    let spare = if added == 0 {
+        Vec::new()
+    } else {
+        client.read(found.layout.clauses_end, added * contract::CLAUSE_LEN)?
+    };
+    contract::writes(found.address, &found.layout, &found.values, target, &spare)
+        .ok_or(LiveError::Changed)
+}
+
+fn apply_writes(client: &mut Client, writes: &[contract::Write]) -> Result<(), LiveError> {
+    writes.iter().try_for_each(|write| client.write(write.address, &write.expected, &write.new))
 }
 
 fn ability_bytes(current: u16, potential: u16) -> [u8; ABILITY_LEN] {
@@ -495,6 +640,24 @@ fn apply_with(
     if !has_marker(client, address, &marker) {
         return Err(LiveError::Changed);
     }
+    let contract_edit = match &edit.contract {
+        Some(change) if change.before != change.after => {
+            let found = read_contract(client, session, &pid, address)?;
+            let expected = parse_address(&change.address).ok_or(LiveError::Changed)?;
+            if found.address != expected || found.values != change.before {
+                return Err(LiveError::Changed);
+            }
+            let writes = contract_writes(client, &found, &change.after)?;
+            let record = ContractChange {
+                address: found.address,
+                vtable: found.layout.vtable,
+                original: found.values,
+                applied: change.after.clone(),
+            };
+            Some((record, writes))
+        }
+        _ => None,
+    };
     let live = read_state(client, address)?;
     let expected = Snapshot {
         block: edit.before.clone(),
@@ -517,15 +680,18 @@ fn apply_with(
         potential: edit.potential_after,
         peak,
     };
+    let (contract, writes) = contract_edit.unzip();
     let change = Change {
         key: edit.key.clone(),
         name: edit.name.clone(),
         address,
         original: live.clone(),
         applied: after.clone(),
+        contract,
     };
     session.record(&pid, &marker, change)?;
-    write_state(client, address, &live, &after)
+    write_state(client, address, &live, &after)?;
+    apply_writes(client, &writes.unwrap_or_default())
 }
 
 #[derive(Debug, Serialize)]
@@ -573,6 +739,24 @@ pub struct RestoreResult {
     failed: usize,
 }
 
+/// The writes that put an edited contract back. The player must still point
+/// to the same object, and the object must still be a contract.
+fn contract_restore_writes(
+    client: &mut Client,
+    player: u64,
+    change: &ContractChange,
+) -> Result<Vec<contract::Write>, LiveError> {
+    if read_u64(client, player + contract::POINTER_OFFSET)? != change.address {
+        return Err(LiveError::Changed);
+    }
+    let found = read_contract_at(client, change.address)?;
+    if found.layout.vtable != change.vtable {
+        return Err(LiveError::Changed);
+    }
+    let target = contract::restored(&change.original, &change.applied, &found.values);
+    contract_writes(client, &found, &target)
+}
+
 fn restore_change(
     client: &mut Client,
     change: &Change,
@@ -583,7 +767,12 @@ fn restore_change(
     }
     let live = read_state(client, change.address)?;
     let target = undo::restored(change, &live).ok_or(LiveError::Changed)?;
+    let contract = match &change.contract {
+        Some(contract) => contract_restore_writes(client, change.address, contract)?,
+        None => Vec::new(),
+    };
     write_state(client, change.address, &live, &target)?;
+    apply_writes(client, &contract)?;
     Ok(target)
 }
 
@@ -620,6 +809,7 @@ fn restore_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contract::tests::{clause, object as contract_object};
     use fm_live::memory::Region;
     use std::sync::Arc;
 
@@ -674,7 +864,10 @@ mod tests {
         }
 
         fn read(&self, address: u64, buffer: &mut [u8]) -> bool {
-            let start = (address - self.data_regions()[0].start) as usize;
+            let Some(start) = address.checked_sub(self.data_regions()[0].start) else {
+                return false;
+            };
+            let start = start as usize;
             match self.bytes.lock().unwrap().get(start..start + buffer.len()) {
                 Some(source) => {
                     buffer.copy_from_slice(source);
@@ -763,6 +956,7 @@ mod tests {
             potential_before: 160,
             current_after: current,
             potential_after: 160,
+            contract: None,
         }
     }
 
@@ -891,6 +1085,163 @@ mod tests {
         let found = locate_with(&mut client, &session, "player", &block, &[]).unwrap();
         assert_eq!(found.address, format!("{SECOND_PLAYER:x}"));
         assert_eq!(session.cached(&client.pid().unwrap()), Some(MARKER.to_vec()));
+    }
+
+    const CONTRACT: u64 = SECOND_PLAYER + OBJECT_LEN;
+    const CLUB: u64 = CONTRACT + 256;
+    const CLAUSES: u64 = CLUB + 64;
+
+    /// The first player has a contract with two of three clause slots used.
+    fn game_with_contract() -> Arc<FakeGame> {
+        let game = game();
+        let mut bytes = std::mem::take(&mut *game.bytes.lock().unwrap());
+        bytes.resize((CLAUSES - FIRST_PLAYER) as usize + MARKER_LEN + 64, 0);
+        let game = Arc::new(FakeGame { bytes: Mutex::new(bytes) });
+        game.write(FIRST_PLAYER + contract::POINTER_OFFSET, &CONTRACT.to_le_bytes());
+        game.write(CONTRACT, &contract_object(CLUB, CLAUSES, 2, 3));
+        game.write(CLUB, &0x1_7000_0010u64.to_le_bytes());
+        let clauses = [clause(0x20, 9968), clause(0x26, 2492), clause(0x99, 7)];
+        game.write(CLAUSES, &contract::clause_bytes(&clauses));
+        game
+    }
+
+    fn contract_edit(game: &FakeGame, found: &LivePlayer, change: impl Fn(&mut Values)) -> LiveEdit {
+        let live = found.contract.as_ref().unwrap();
+        let mut edit = edit(game, FIRST_PLAYER, 20, 20 + 40, 150);
+        let mut after = live.values.clone();
+        change(&mut after);
+        edit.contract = Some(ContractEdit {
+            address: live.address.clone(),
+            before: live.values.clone(),
+            after,
+        });
+        edit
+    }
+
+    fn locate_first(client: &mut Client, session: &LiveSession, game: &FakeGame) -> LivePlayer {
+        let mut block = vec![0; BLOCK_LEN];
+        game.read(FIRST_PLAYER, &mut block);
+        locate_with(client, session, "first", &block, &[]).unwrap()
+    }
+
+    fn read_u64_at(game: &FakeGame, address: u64) -> u64 {
+        let mut bytes = [0; 8];
+        game.read(address, &mut bytes);
+        u64::from_le_bytes(bytes)
+    }
+
+    #[test]
+    fn reads_the_contract_of_the_players_club() {
+        let (game, folder) = (game_with_contract(), tempfile::tempdir().unwrap());
+        let mut client = connect(&game);
+        let session = session_in(&folder, &mut client);
+        let found = locate_first(&mut client, &session, &game);
+        let contract = found.contract.unwrap();
+        assert_eq!(contract.address, format!("{CONTRACT:x}"));
+        assert_eq!(contract.values.wage, 47_247);
+        assert_eq!(contract.values.clauses, [clause(0x20, 9968), clause(0x26, 2492)]);
+        assert_eq!(contract.capacity, 3);
+    }
+
+    #[test]
+    fn leaves_out_a_contract_that_points_to_no_club() {
+        let (game, folder) = (game_with_contract(), tempfile::tempdir().unwrap());
+        game.write(CLUB, &[0; 8]);
+        let mut client = connect(&game);
+        let session = session_in(&folder, &mut client);
+        let found = locate_first(&mut client, &session, &game);
+        assert!(found.contract.is_none());
+        assert_eq!(found.attributes.len(), ATTRIBUTE_COUNT);
+    }
+
+    #[test]
+    fn edits_and_restores_a_contract() {
+        let (game, folder) = (game_with_contract(), tempfile::tempdir().unwrap());
+        let mut client = connect(&game);
+        let session = session_in(&folder, &mut client);
+        let found = locate_first(&mut client, &session, &game);
+        let edit = contract_edit(&game, &found, |values| {
+            values.wage = 60_000;
+            values.end = Some(contract::Date { year: 2034, day: 182 });
+            values.clauses.remove(0);
+        });
+        apply_with(&mut client, &session, &edit).unwrap();
+        let after = read_contract_at(&mut client, CONTRACT).unwrap().values;
+        assert_eq!((after.wage, after.end.map(|end| end.year)), (60_000, Some(2034)));
+        assert_eq!(after.clauses, [clause(0x26, 2492)]);
+        assert_eq!(changes_with(&mut client, &session).len(), 1);
+
+        let result = restore_with(&mut client, &session, None).unwrap();
+        assert_eq!((result.restored.len(), result.failed), (1, 0));
+        let back = read_contract_at(&mut client, CONTRACT).unwrap().values;
+        assert_eq!((back.wage, back.end.map(|end| end.year)), (47_247, Some(2032)));
+        assert_eq!(back.clauses, [clause(0x20, 9968), clause(0x26, 2492)]);
+        assert_eq!(read_u64_at(&game, CONTRACT + 112), CLAUSES + 16);
+    }
+
+    #[test]
+    fn adds_a_clause_only_where_there_is_room() {
+        let (game, folder) = (game_with_contract(), tempfile::tempdir().unwrap());
+        let mut client = connect(&game);
+        let session = session_in(&folder, &mut client);
+        let found = locate_first(&mut client, &session, &game);
+        let added = contract_edit(&game, &found, |values| values.clauses.push(clause(0x27, 5)));
+        apply_with(&mut client, &session, &added).unwrap();
+        assert_eq!(read_contract_at(&mut client, CONTRACT).unwrap().values.clauses.len(), 3);
+
+        let found = locate_first(&mut client, &session, &game);
+        let full = contract_edit(&game, &found, |values| values.clauses.push(clause(0x27, 6)));
+        assert_eq!(apply_with(&mut client, &session, &full), Err(LiveError::Changed));
+    }
+
+    #[test]
+    fn refuses_a_contract_the_game_changed_first() {
+        let (game, folder) = (game_with_contract(), tempfile::tempdir().unwrap());
+        let mut client = connect(&game);
+        let session = session_in(&folder, &mut client);
+        let found = locate_first(&mut client, &session, &game);
+        let edit = contract_edit(&game, &found, |values| values.wage = 60_000);
+        game.write(CONTRACT + 32, &50_000u32.to_le_bytes());
+        assert_eq!(apply_with(&mut client, &session, &edit), Err(LiveError::Changed));
+        assert!(changes_with(&mut client, &session).is_empty());
+    }
+
+    /// Reads a player's contract from the running game, without changing it:
+    /// FM27_SAVE=/path/save.fm FM27_PLAYER=Sudakov cargo test -- --ignored --nocapture
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "needs FM27 open and a save in FM27_SAVE"]
+    fn reads_a_contract_from_the_running_game() {
+        let save = std::env::var("FM27_SAVE").unwrap();
+        let players = fm_save::read_players(std::path::Path::new(&save)).unwrap();
+        let step = players.len() / 40;
+        let candidates: Vec<Vec<u8>> = players
+            .iter()
+            .step_by(step)
+            .map(|p| [p.positions.as_slice(), &p.attributes].concat())
+            .collect();
+        let mut client = Client::connect().unwrap();
+        for wanted in std::env::var("FM27_PLAYER").unwrap().to_lowercase().split(',') {
+            let Some(player) = players.iter().find(|p| p.name.to_lowercase().contains(wanted)) else {
+                continue;
+            };
+            let block = [player.positions.as_slice(), &player.attributes].concat();
+            let session = LiveSession::with_log(tempfile::tempdir().unwrap().path().join("log.json"));
+            let Ok(found) = locate_with(&mut client, &session, "probe", &block, &candidates) else {
+                println!("{}: not found in the game", player.name);
+                continue;
+            };
+            let pid = client.pid().unwrap();
+            let address = parse_address(&found.address).unwrap();
+            let contract = read_contract(&mut client, &session, &pid, address);
+            let values = contract.as_ref().map(|found| (found.layout.kind, &found.values));
+            println!("{} ({:?}): {values:?}", player.name, player.club);
+            if contract.is_err() {
+                let pointer = read_u64(&mut client, address + contract::POINTER_OFFSET).unwrap();
+                let bytes = client.read(pointer, contract::LEN).unwrap_or_default();
+                println!("  {pointer:x}: {}", fm_live::hex::encode(&bytes));
+            }
+        }
     }
 
     #[test]

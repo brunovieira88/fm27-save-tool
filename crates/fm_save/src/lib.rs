@@ -20,7 +20,8 @@ pub use filter::{
 };
 pub use fog::{analyze, make_visible, Analysis, MaskState};
 pub use players::{
-    read_players, GameDate, Player, ATTRIBUTE_COUNT, PERSONALITY_COUNT, POSITION_COUNT,
+    read_database, read_players, Database, GameDate, Player, ATTRIBUTE_COUNT, PERSONALITY_COUNT,
+    POSITION_COUNT,
 };
 pub use safe_write::{create_visible_copy, create_visible_copy_with_hook};
 pub use verify::verify_patch;

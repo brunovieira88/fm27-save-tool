@@ -27,6 +27,67 @@ Conclusões obtidas a analisar só dados do save (build 27.0.0+2486695).
 
 A ficha do jogador não mostra logo o valor escrito em memória: no teste feito pela app, só apareceu depois de avançar um dia. Depois disso, manteve-se e ficou no save gravado.
 
+## Contrato na memória
+
+O objeto do jogador tem em +480 (contado do início das posições) um ponteiro para o contrato: um objeto de 200 bytes, seguido de outros iguais num bloco contínuo. Confirmado com as capturas do Sudakov, Pavlidis, Prestianni, Rui Araki e Guilherme Gaspar.
+
+- +8 pessoa e +16 clube: ponteiros para objetos com vtable (o id do clube fica em +8 desse objeto). O clube pode não ser o do save: equipas B, empréstimos e transferências.
+- +32 `u32` salário semanal em libras.
+- +68 data de início do contrato, +72 data de fim, +76 data de entrada no clube. O dia usa os 9 bits de baixo do `u16`; os bits de cima têm outro uso e mantêm-se. `02 00 6c 07` em +72 é um contrato sem data de fim.
+- +84 estatuto no plantel, o que o ecrã do plantel mostra. Os bytes +85 e +86 guardam outros estatutos, muitas vezes diferentes (os titulares têm 3 em +84 e 4 em +86).
+
+| Código | Estatuto | Origem |
+|---|---|---|
+| 1 | Estrela | capturas |
+| 2 | Jogador Importante | capturas |
+| 3 | Titular Regular | capturas |
+| 4 | Jogador de Plantel | capturas |
+| 5 | Arma Secreta | ordem |
+| 7 | Jogador Secundário | ordem |
+| 9 | Reserva de Emergência | ordem |
+| 10 | Promessa em Ascensão | capturas |
+| 11 | Promessa de Futuro | ordem |
+| 13 | Jogador Jovem | capturas |
+| 14 | Titular da Equipa B | ordem |
+| 15 | Guarda-redes Titular | ordem |
+| 16 | Guarda-redes de Taças | ordem |
+| 17 | Guarda-redes de Taças Nacionais | capturas |
+| 20 | Guarda-redes Suplente | ordem |
+| 21 | Guarda-redes Reserva de Emergência | ordem |
+| 22 | Jogador Excedentário | ordem |
+
+"Ordem": a tabela salarial do clube, na memória do jogo, lista os estatutos pela ordem da interface (Estrela, Jogador Importante, ..., Guarda-redes Reserva de Emergência, Jogador Excedentário). Os códigos confirmados e a estatística (só guarda-redes nos códigos 15 a 21, idade mediana 17 nos códigos 11 e 13, o código 21 quase sempre no 4.º guarda-redes do clube) fixam os saltos: não há jogadores com os códigos 6, 8, 12, 18 e 19. O Guarda-redes de Taças Internacionais deve ser o 18 ou o 19.
+- +195 tipo de contrato: 1 Contrato Profissional (capturas), 0 part-time (salário baixo, com data de fim), 3 contrato de formação (idade mediana 17). 2 e 4 não têm salário nem data de fim: sem contrato ou amador, por separar.
+- +104, +112, +120: lista de prémios e cláusulas (início, fim, capacidade). Cada entrada tem `u32 valor, i16 parâmetro, u8 tipo, u8 0`; -1 e `0xffffffff` marcam o que não se usa.
+
+| Tipo | Prémio ou cláusula | Valor | Parâmetro |
+|---|---|---|---|
+| 0 | Cláusula de Rescisão | libras | – |
+| 1 | Cláusula de Dispensa por Despromoção | libras | – |
+| 2 | Cláusula de Dispensa por Falhar Promoção | libras | – |
+| 3 | Aumento Salarial Anual | – | % |
+| 4 | Aumento salarial por promoção | – | % |
+| 5 | Redução salarial por despromoção | – | % |
+| 8 | Percentagem de Comissão de Venda | – | % |
+| 10 | Prémio de Golo após atingir Marca na Época | libras | golos |
+| 11 | Extensão de 1 Ano Após Jogos na Liga (Última Época) | – | jogos |
+| 12 | Cláusula de Igualdade Com o Mais Bem Pago | – | – |
+| 13 | Salário após alcançar os jogos da liga de clube | libras por semana | jogos |
+| 14 | Aumento salarial por subida à Divisão de Topo | – | % |
+| 15 | Redução salarial por descida da Divisão de Topo | – | % |
+| 16 | Cláusula de Rescisão (Clubes Estrangeiros) | libras | – |
+| 32 | Bónus por Presença | libras | – |
+| 33 | Bónus por Golo marcado | libras | – |
+| 34 | Jogo sem sofrer Golos | libras | – |
+| 37 | Prémio Por Internacionalização | libras | – |
+| 38 | Bónus de Suplente Não Utilizado | libras | – |
+| 39 | Prémio por assistências | libras | – |
+| 40 | Bónus de Época Por Assistências | libras | assistências |
+
+Os tipos 0 a 16 seguem a ordem das listas de cláusulas do ficheiro de línguas (`languages.fmf`, `english.ltc` e `portuguese.ltc`): Cláusula de Rescisão, Dispensa por Despromoção, Dispensa por Falhar Promoção, Aumento Salarial Anual, ... e, mais à frente, Rescisão a Qualquer Momento, Comissão de Venda, Lucro de Comissão de Venda, Prémio de Golo, Extensão de 1 Ano, Igualdade Com o Mais Bem Pago, Aumento e Redução na Divisão de Topo e Rescisão (Clubes Estrangeiros). Os confirmados (3, 10, 13, 15, 16) e o uso do valor e do parâmetro em todos os contratos (por exemplo, o 8 só usa uma percentagem e o 12 nenhum dos dois) batem com esta ordem. O 6 não aparece nas listas; o 7 (Rescisão a Qualquer Momento) e o 9 (Lucro de Comissão de Venda) quase não se usam.
+
+Por identificar: o código do Guarda-redes de Taças Internacionais, os tipos de contrato 2 e 4, as cláusulas 17 e 18 (valores em libras, provavelmente outras cláusulas de rescisão), 19, 22 (só parâmetro, quase sempre 1), 25 a 31 e o prémio 41, e onde ficam os prémios de lealdade e os prémios por distinções (GOAL50, Melhor Futebolista do Ano), que não estão nesta lista.
+
 ## Capacidade recomendada
 
 O jogo calcula-a por posição, com pesos por atributo. A app ajusta um modelo por grupo de posições aos jogadores do save, com custo extra acima de 16 e número de posições naturais. Erro médio de 1,8 pontos em jogadores fora do treino.

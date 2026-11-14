@@ -20,6 +20,64 @@ const TEXT = {
     recommended: (value) => `Recomendada: ${value}`,
     useRecommended: "Usar",
     positionsGroup: "Posições",
+    contractGroup: "Contrato",
+    wage: "Salário semanal",
+    contractStart: "Data de início",
+    contractEnd: "Data de fim",
+    joined: "No clube desde",
+    squadStatus: "Estatuto no plantel",
+    statuses: {
+      1: "Estrela",
+      2: "Jogador Importante",
+      3: "Titular Regular",
+      4: "Jogador de Plantel",
+      5: "Arma Secreta",
+      7: "Jogador Secundário",
+      9: "Reserva de Emergência",
+      10: "Promessa em Ascensão",
+      11: "Promessa de Futuro",
+      13: "Jogador Jovem",
+      14: "Titular da Equipa B",
+      15: "Guarda-redes Titular",
+      16: "Guarda-redes de Taças",
+      17: "Guarda-redes de Taças Nacionais",
+      20: "Guarda-redes Suplente",
+      21: "Guarda-redes Reserva de Emergência",
+      22: "Jogador Excedentário",
+    },
+    contractType: "Tipo de contrato",
+    contractTypes: { 0: "Contrato Part-time", 1: "Contrato Profissional", 3: "Contrato de Formação" },
+    code: (code) => `Código ${code}`,
+    clausesGroup: "Prémios e cláusulas",
+    clauseKind: (kind) => `Tipo ${kind}`,
+    addClause: "Adicionar",
+    clauses: {
+      0: "Cláusula de Rescisão",
+      1: "Cláusula de Dispensa por Despromoção",
+      2: "Cláusula de Dispensa por Falhar Promoção",
+      3: "Aumento Salarial Anual",
+      4: "Aumento salarial por promoção",
+      5: "Redução salarial por despromoção",
+      8: "Percentagem de Comissão de Venda",
+      10: "Prémio de Golo após atingir Marca na Época",
+      11: "Extensão de 1 Ano Após Jogos na Liga (Última Época)",
+      12: "Cláusula de Igualdade Com o Mais Bem Pago",
+      13: "Salário após alcançar os jogos da liga de clube",
+      14: "Aumento salarial por subida à Divisão de Topo",
+      15: "Redução salarial por descida da Divisão de Topo",
+      16: "Cláusula de Rescisão (Clubes Estrangeiros)",
+      32: "Bónus por Presença",
+      33: "Bónus por Golo marcado",
+      34: "Jogo sem sofrer Golos",
+      37: "Prémio Por Internacionalização",
+      38: "Bónus de Suplente Não Utilizado",
+      39: "Prémio por assistências",
+      40: "Bónus de Época Por Assistências",
+    },
+    units: { percent: "%", goals: "golos", assists: "assistências", games: "jogos" },
+    noClauses: "Sem bónus nem cláusulas.",
+    noEnd: "Sem data de fim",
+    contractUnavailable: "O contrato deste jogador não está disponível no editor.",
     more: "Carregar mais",
     addCondition: "Adicionar atributo",
     sortBy: "Ordenar por",
@@ -95,6 +153,64 @@ const TEXT = {
     recommended: (value) => `Recommended: ${value}`,
     useRecommended: "Use",
     positionsGroup: "Positions",
+    contractGroup: "Contract",
+    wage: "Weekly wage",
+    contractStart: "Start date",
+    contractEnd: "End date",
+    joined: "Joined club",
+    squadStatus: "Squad status",
+    statuses: {
+      1: "Star Player",
+      2: "Important Player",
+      3: "Regular Starter",
+      4: "Squad Player",
+      5: "Impact Sub",
+      7: "Fringe Player",
+      9: "Emergency Backup",
+      10: "Hot Prospect",
+      11: "Future Prospect",
+      13: "Youngster",
+      14: "B Team Regular",
+      15: "First-Choice Goalkeeper",
+      16: "Cup Goalkeeper",
+      17: "Domestic Cup Goalkeeper",
+      20: "Backup Goalkeeper",
+      21: "Emergency Backup Goalkeeper",
+      22: "Surplus to Requirements",
+    },
+    contractType: "Contract type",
+    contractTypes: { 0: "Part-time contract", 1: "Professional contract", 3: "Youth contract" },
+    code: (code) => `Code ${code}`,
+    clausesGroup: "Bonuses and clauses",
+    clauseKind: (kind) => `Type ${kind}`,
+    addClause: "Add",
+    clauses: {
+      0: "Minimum Fee Release Clause",
+      1: "Relegation Release Clause",
+      2: "Non Promotion Release Clause",
+      3: "Yearly Wage Rise",
+      4: "Promotion Wage Rise",
+      5: "Relegation Wage Drop",
+      8: "Sell On Fee Percentage",
+      10: "Seasonal Landmark Goal Bonus",
+      11: "One-Year Extension After League Games (Final Season)",
+      12: "Match Highest Earner Clause",
+      13: "Wage After Reaching Club League Games",
+      14: "Top Division Promotion Wage Rise",
+      15: "Top Division Relegation Wage Drop",
+      16: "Minimum Fee Release Clause (Foreign Clubs)",
+      32: "Appearance Fee",
+      33: "Goal Bonus",
+      34: "Clean Sheet Bonus",
+      37: "International Cap Bonus",
+      38: "Unused Substitute Fee",
+      39: "Assist Bonus",
+      40: "Seasonal Landmark Assist Bonus",
+    },
+    units: { percent: "%", goals: "goals", assists: "assists", games: "games" },
+    noClauses: "No bonuses or clauses.",
+    noEnd: "No end date",
+    contractUnavailable: "This player's contract is not available in the editor.",
     more: "Load more",
     addCondition: "Add attribute",
     sortBy: "Sort by",
@@ -185,6 +301,37 @@ const SWEEPER_POSITION = 1;
 const DEFAULT_CONDITION_VALUE = 15;
 const PICK_FILE = "pick-file";
 const GOALKEEPER_ONLY = [11, 12, 13, 14, 15, 16, 19, 21, 31, 32, 33];
+const MAX_CLAUSE_VALUE = 4294967295;
+const MAX_CLAUSE_PARAM = 32767;
+const UNUSED_PARAM = -1;
+const UNUSED_VALUE = 4294967295;
+const DEFAULT_CLAUSE_PARAM = 10;
+// Bonus and clause codes matched to the game's contract screen. `money` values
+// are in pounds; `param` names what the second number counts.
+const CLAUSES = {
+  0: { money: true },
+  1: { money: true },
+  2: { money: true },
+  3: { param: "percent" },
+  4: { param: "percent" },
+  5: { param: "percent" },
+  8: { param: "percent" },
+  10: { money: true, param: "goals" },
+  11: { param: "games" },
+  12: {},
+  13: { money: true, param: "games" },
+  14: { param: "percent" },
+  15: { param: "percent" },
+  16: { money: true },
+  32: { money: true },
+  33: { money: true },
+  34: { money: true },
+  37: { money: true },
+  38: { money: true },
+  39: { money: true },
+  40: { money: true, param: "assists" },
+};
+const DAY_MS = 86400000;
 
 const lang = navigator.language.toLowerCase().startsWith("pt") ? "pt" : "en";
 const text = TEXT[lang];
@@ -408,6 +555,189 @@ function positionRows() {
     );
 }
 
+function dateInputValue(date) {
+  return new Date(Date.UTC(date.year, 0, date.day)).toISOString().slice(0, 10);
+}
+
+function gameDate(value) {
+  const time = Date.parse(`${value}T00:00:00Z`);
+  if (!value || Number.isNaN(time)) return null;
+  const year = new Date(time).getUTCFullYear();
+  return { year, day: Math.round((time - Date.UTC(year, 0, 1)) / DAY_MS) + 1 };
+}
+
+function sameDate(a, b) {
+  return a !== null && b !== null && a.year === b.year && a.day === b.day;
+}
+
+function dateField(label, value, onChange) {
+  const input = make("input", undefined, "edit-input edit-date");
+  input.type = "date";
+  input.value = dateInputValue(value);
+  input.setAttribute("aria-label", label);
+  input.addEventListener("input", () => {
+    const date = gameDate(input.value);
+    input.classList.toggle("invalid", date === null);
+    input.classList.toggle("changed", date !== null && !sameDate(date, value));
+    onChange(date);
+    editChanged();
+  });
+  return editRow(label, input);
+}
+
+// The game keeps money in pounds; the editor shows euros when the rate is known.
+function moneyInput(contract, pounds, label, onChange) {
+  const { rate } = contract;
+  const shown = rate ? Math.round(pounds * rate) : pounds;
+  const input = editInput(shown, 0, MAX_CLAUSE_VALUE, label, (value) => {
+    if (value === null) onChange(null);
+    else onChange(value === shown ? pounds : rate ? Math.round(value / rate) : value);
+  });
+  input.classList.add("edit-wide");
+  return input;
+}
+
+function moneyLabel(contract, label) {
+  return `${label} (${contract.rate ? "€" : "£"})`;
+}
+
+function statusField(contract) {
+  const { status } = contract.live;
+  const select = make("select", undefined, "edit-input edit-select");
+  select.setAttribute("aria-label", text.squadStatus);
+  const codes = Object.keys(text.statuses).map(Number);
+  if (!codes.includes(status)) codes.push(status);
+  for (const code of codes) {
+    select.append(new Option(text.statuses[code] ?? text.code(code), code, false, code === status));
+  }
+  select.addEventListener("change", () => {
+    contract.status = Number(select.value);
+    select.classList.toggle("changed", contract.status !== status);
+    editChanged();
+  });
+  return editRow(text.squadStatus, select);
+}
+
+function clauseName(kind) {
+  return text.clauses[kind] ?? text.clauseKind(kind);
+}
+
+function paramInput(clause, unit, label) {
+  const input = editInput(clause.param, 0, MAX_CLAUSE_PARAM, label, (number) => {
+    clause.param = number;
+  });
+  const field = make("span", undefined, "clause-param");
+  field.append(input, make("span", text.units[unit] ?? ""));
+  return field;
+}
+
+function clauseRow(contract, clause, rerender) {
+  const row = make("div", undefined, "edit-stat clause-row");
+  const name = clauseName(clause.kind);
+  const known = CLAUSES[clause.kind];
+  const fields = make("span", undefined, "clause-fields");
+  if (clause.param !== UNUSED_PARAM) fields.append(paramInput(clause, known?.param, name));
+  if (clause.value !== UNUSED_VALUE) {
+    const onChange = (number) => {
+      clause.value = number;
+    };
+    fields.append(known?.money
+      ? moneyInput(contract, clause.value, name, onChange)
+      : editInput(clause.value, 0, MAX_CLAUSE_VALUE, name, onChange));
+  }
+  const remove = make("button", text.remove, "link");
+  remove.type = "button";
+  remove.addEventListener("click", () => {
+    contract.clauses = contract.clauses.filter((other) => other !== clause);
+    rerender();
+    editChanged();
+  });
+  fields.append(remove);
+  row.append(make("span", name), fields);
+  return row;
+}
+
+function newClause(kind) {
+  const known = CLAUSES[kind];
+  return {
+    kind,
+    param: known.param ? DEFAULT_CLAUSE_PARAM : UNUSED_PARAM,
+    value: known.money ? 0 : UNUSED_VALUE,
+  };
+}
+
+// Shown only when the game left room in the list: the editor never makes room.
+function addClauseRow(contract, rerender) {
+  const row = make("div", undefined, "edit-stat clause-row");
+  const select = make("select", undefined, "edit-input edit-select");
+  select.setAttribute("aria-label", text.addClause);
+  const kinds = Object.keys(CLAUSES).map(Number).sort((a, b) => clauseName(a).localeCompare(clauseName(b), lang));
+  select.append(...kinds.map((kind) => new Option(clauseName(kind), kind)));
+  const add = make("button", text.addClause, "link");
+  add.type = "button";
+  add.addEventListener("click", () => {
+    contract.clauses = [...contract.clauses, newClause(Number(select.value))];
+    rerender();
+    editChanged();
+  });
+  row.append(select, add);
+  return row;
+}
+
+function contractRows(contract) {
+  const rows = make("div");
+  const { live } = contract;
+  const render = () => {
+    const clauses = contract.clauses.map((clause) => clauseRow(contract, clause, render));
+    const room = contract.clauses.length < live.capacity;
+    rows.replaceChildren(
+      statusField(contract),
+      editRow(text.contractType, make("span", text.contractTypes[live.kind] ?? text.code(live.kind))),
+      editRow(moneyLabel(contract, text.wage), moneyInput(contract, live.wage, text.wage, (value) => {
+        contract.wage = value;
+      })),
+      dateField(text.contractStart, live.start, (date) => {
+        contract.start = date;
+      }),
+      live.end
+        ? dateField(text.contractEnd, live.end, (date) => {
+          contract.end = date;
+        })
+        : editRow(text.contractEnd, make("span", text.noEnd)),
+      dateField(text.joined, live.joined, (date) => {
+        contract.joined = date;
+      }),
+      make("h3", text.clausesGroup),
+      ...(clauses.length ? clauses : [make("p", text.noClauses, "meta")]),
+      ...(room ? [addClauseRow(contract, render)] : [])
+    );
+  };
+  render();
+  return rows;
+}
+
+function contractSection() {
+  const section = make("section", undefined, "contract");
+  section.append(make("h2", text.contractGroup));
+  section.append(editing.contract ? contractRows(editing.contract) : make("p", text.contractUnavailable, "meta"));
+  return section;
+}
+
+function contractIsValid(contract) {
+  if (!contract) return true;
+  const { live, wage, start, end, joined, clauses } = contract;
+  const before = (a, b) => a.year < b.year || (a.year === b.year && a.day < b.day);
+  const ends = live.end === null ? end === null : end !== null && before(start, end);
+  const dates = start !== null && joined !== null && ends;
+  return wage !== null && dates && clauses.every((clause) => clause.value !== null && clause.param !== null);
+}
+
+function contractValues(contract) {
+  const { wage, start, end, joined, status, clauses } = contract;
+  const copies = clauses.map(({ kind, param, value }) => ({ kind, param, value }));
+  return { wage, start, end, joined, status, clauses: copies };
+}
+
 function editedAttributes() {
   return editing.shown.map((value, i) => {
     const raw = editing.live.attributes[i];
@@ -421,7 +751,8 @@ function editIsValid() {
     && ratings.every((value) => value !== null)
     && current !== null
     && potential !== null
-    && current <= potential;
+    && current <= potential
+    && contractIsValid(editing.contract);
 }
 
 async function updateRecommended() {
@@ -501,18 +832,28 @@ function showEditor() {
   const actions = make("div", undefined, "edit-actions");
   actions.append(apply, cancel);
 
-  el("detail").replaceChildren(make("h1", player.name), abilities, groups, actions);
+  el("detail").replaceChildren(make("h1", player.name), abilities, contractSection(), groups, actions);
   el("detail").scrollTop = 0;
   updateRecommended().catch(fail);
 }
 
 async function openEditor(player) {
   notify(text.locating);
-  const live = await invoke("live_locate", { key: playerKey(player), positions: player.positions, attributes: player.attributes });
+  const live = await invoke("live_locate", {
+    key: playerKey(player),
+    positions: player.positions,
+    attributes: player.attributes,
+  });
   notify(null);
+  const contract = live.contract && {
+    live: live.contract,
+    rate: live.euroRate,
+    ...contractValues(live.contract),
+  };
   editing = {
     player,
     live,
+    contract,
     shown: live.attributes.map((value) => Math.round(value / ATTRIBUTE_SCALE)),
     positions: [...live.positions],
     current: live.currentAbility,
@@ -539,6 +880,11 @@ async function applyEdit() {
         potentialBefore: live.potentialAbility,
         currentAfter: editing.current,
         potentialAfter: editing.potential,
+        contract: editing.contract && {
+          address: editing.contract.live.address,
+          before: contractValues(editing.contract.live),
+          after: contractValues(editing.contract),
+        },
       },
     });
   } catch (error) {
@@ -550,6 +896,11 @@ async function applyEdit() {
   player.attributes = attributes;
   player.currentAbility = editing.current;
   player.potentialAbility = editing.potential;
+  if (editing.contract) {
+    const { wage, end, rate } = editing.contract;
+    if (end) player.contractEnd = end;
+    player.wageEuros = rate ? Math.round(wage * rate) : player.wageEuros;
+  }
   editing = null;
   await refreshChanges();
   showPlayer(player);
