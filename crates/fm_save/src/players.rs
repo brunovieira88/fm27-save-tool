@@ -60,6 +60,7 @@ const PREVIOUS_ID_OFFSET: usize = 43;
 const GENDER_FLAG_OFFSET: usize = 7;
 const FEMALE_FLAG: u8 = 0x10;
 const DAYS_IN_YEAR: u16 = 366;
+const DAY_BITS: u16 = 0x1ff;
 const FIRST_YEAR: u16 = 1900;
 const LAST_YEAR: u16 = 2100;
 
@@ -168,6 +169,16 @@ fn read_date(db: &[u8], pos: usize) -> Option<GameDate> {
     let unset = date.year <= FIRST_YEAR;
     let valid = (1..=DAYS_IN_YEAR).contains(&date.day) && date.year <= LAST_YEAR;
     (valid && !unset).then_some(date)
+}
+
+/// An arrival date. The game keeps something else, probably the time, above
+/// the 9 bits of the day, mostly in the arrivals it created itself.
+fn read_joined(db: &[u8], pos: usize) -> Option<GameDate> {
+    let raw = read_u16(db, pos)?;
+    let mut bytes = [0; 4];
+    bytes[..2].copy_from_slice(&(raw & DAY_BITS).to_le_bytes());
+    bytes[2..].copy_from_slice(db.get(pos + 2..pos + 4)?);
+    read_date(&bytes, 0)
 }
 
 fn age_on(birth: GameDate, today: GameDate) -> u16 {
@@ -453,7 +464,7 @@ fn read_player(db: &[u8], block: usize, limit: usize, reference: &Reference) -> 
         nation_id: header.nation_id,
         club_id,
         club: reference.clubs.get(&club_id).cloned(),
-        joined: read_date(db, block + BLOCK_LEN + JOINED_OFFSET),
+        joined: read_joined(db, block + BLOCK_LEN + JOINED_OFFSET),
         contract_end: contract.as_ref().map(|contract| contract.end),
         wage_euros: contract.and_then(|contract| contract.wage_euros),
         current_ability,
@@ -469,6 +480,15 @@ fn read_player(db: &[u8], block: usize, limit: usize, reference: &Reference) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_an_arrival_with_a_time_in_it() {
+        let day = 316u16 | 21 << 9;
+        let bytes = [day.to_le_bytes(), 2028u16.to_le_bytes()].concat();
+        assert_eq!(read_date(&bytes, 0), None);
+        assert_eq!(read_joined(&bytes, 0), Some(GameDate { day: 316, year: 2028 }));
+        assert_eq!(read_joined(&bytes[..3], 0), None);
+    }
 
     fn table(names: &[&str]) -> Vec<u8> {
         table_with_tail(names, &[])
