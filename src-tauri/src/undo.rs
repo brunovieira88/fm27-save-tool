@@ -30,11 +30,34 @@ pub struct ContractChange {
     pub applied: contract::Values,
 }
 
+/// A contract that an amateur gave to a free agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signing {
+    pub contract: u64,
+    pub original: Vec<u8>,
+    pub amateur: u64,
+    /// Where the amateur was.
+    pub placement: Placement,
+}
+
+/// Money that went from one club's balance to another's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Payment {
+    /// Addresses of the balances.
+    pub buyer: u64,
+    pub seller: u64,
+    pub fee: u32,
+}
+
 /// A player the editor moved to another club.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransferChange {
     pub original: Placement,
     pub applied: Placement,
+    pub signing: Option<Signing>,
+    /// Places where a team named the player captain or vice-captain.
+    pub captain_of: Vec<u64>,
+    pub payments: Vec<Payment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -78,9 +101,19 @@ fn record_transfer(known: &mut Option<TransferChange>, change: Option<TransferCh
     let Some(change) = change else {
         return;
     };
-    let original = known.as_ref().map_or(change.original, |known| known.original);
-    let moved = original.team != change.applied.team;
-    *known = moved.then_some(TransferChange { original, applied: change.applied });
+    let change = match known.take() {
+        Some(mut first) => {
+            first.applied = change.applied;
+            first.payments.extend(change.payments);
+            first
+        }
+        None => change,
+    };
+    let (original, applied) = (&change.original, &change.applied);
+    let moved = original.team != applied.team
+        || original.squads != applied.squads
+        || original.contract_team != applied.contract_team;
+    *known = (moved || !change.payments.is_empty()).then_some(change);
 }
 
 /// What was changed in one run of the game. Addresses mean nothing in another
@@ -222,12 +255,22 @@ mod tests {
     fn moved(from: u64, to: u64) -> Change {
         let placement = |team| Placement {
             team,
+            squads: vec![team],
+            contract: 0x9000,
             contract_team: team,
+            contract_second: team,
             contract_joined: [1; 4],
             player_joined: [1; 4],
+            agreements: 0,
         };
         let mut change = change(0x1000, snapshot(60, 150), snapshot(60, 150));
-        change.transfer = Some(TransferChange { original: placement(from), applied: placement(to) });
+        change.transfer = Some(TransferChange {
+            original: placement(from),
+            applied: placement(to),
+            signing: None,
+            captain_of: Vec::new(),
+            payments: Vec::new(),
+        });
         change
     }
 

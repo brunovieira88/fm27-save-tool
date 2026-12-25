@@ -18,7 +18,7 @@ use fm_save::{
     GameDate, Gender, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
     STAT_WAGE,
 };
-use live::{LiveChange, LiveEdit, LiveError, LivePlayer, LiveSession, RestoreResult, TransferRequest};
+use live::{LiveChange, LiveEdit, LiveError, LivePlayer, LiveSession, RestoreResult, TransferRequest, TransferResult};
 use nations::nation_name;
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -581,8 +581,9 @@ struct LiveStatus {
     outdated: bool,
     game_running: bool,
     supported: bool,
-    /// Transfers need the game to stop for a moment, which only works on Windows.
-    transfers: bool,
+    /// Nobody has tried transfers in the macOS version of the game yet.
+    transfers_untested: bool,
+    fees: bool,
 }
 
 #[tauri::command]
@@ -594,7 +595,8 @@ async fn live_status() -> Result<LiveStatus, ApiError> {
             outdated: connection == Err(LiveError::Outdated),
             game_running: game_is_running(),
             supported: cfg!(any(target_os = "macos", windows)),
-            transfers: cfg!(windows),
+            transfers_untested: cfg!(target_os = "macos"),
+            fees: live::FEES_CONFIRMED,
         }
     })
     .await
@@ -660,7 +662,7 @@ async fn live_transfer(
     request: TransferRequest,
     store: State<'_, PlayerStore>,
     session: State<'_, Arc<LiveSession>>,
-) -> Result<(), ApiError> {
+) -> Result<TransferResult, ApiError> {
     let today = store.current().and_then(|loaded| loaded.today).ok_or(LiveError::NotFound)?;
     let today = contract::Date { year: today.year, day: today.day };
     let session = Arc::clone(&session);

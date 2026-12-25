@@ -12,7 +12,11 @@ const TEXT = {
     transfer: "Transferir",
     transferTo: "Clube de destino",
     transferRoute: (from, to) => `${from} → ${to ?? "…"}`,
-    transferHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. O contrato mantém-se e podes editá-lo depois.",
+    transferHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. O contrato mantém-se e podes editá-lo depois. Um empréstimo termina e um acordo com outro clube é anulado. O jogo não cria notícia nem histórico. Se o jogador sai do teu clube, revê a tática.",
+    transferFreeHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. O jogador assina por dois anos com um salário normal no plantel, que podes editar depois. O contrato vem de um amador de um clube pequeno, que fica sem clube.",
+    transferUntested: "Experimental: ninguém testou transferências no macOS. Podem fechar o jogo ou estragar a carreira.",
+    transferFee: "Valor em libras (opcional)",
+    releasedPlayer: (name) => ` ${name} ficou sem clube.`,
     transferring: "A transferir…",
     transferred: (club) => `Transferido para ${club}. Avança um dia para o veres no jogo.`,
     apply: "Aplicar no jogo",
@@ -132,8 +136,10 @@ const TEXT = {
       live_game_open: "Fecha o FM27 para o abrir com o editor.",
       live_not_installed: "Não foi possível encontrar o FM27 ou o módulo do editor.",
       live_undo_failed: "Não foi possível guardar os valores originais. Nada foi alterado.",
-      live_no_contract: "Só é possível transferir jogadores com contrato. Nada foi alterado.",
-      live_on_loan: "Este jogador está emprestado. Nada foi alterado.",
+      live_no_contract: "O jogo ainda liga este jogador a uma equipa, mas sem contrato. Nada foi alterado.",
+      live_on_loan: "Não foi possível encontrar o clube que emprestou este jogador. Nada foi alterado.",
+      live_no_amateur: "Não há um contrato que este jogador livre possa usar. Nada foi alterado.",
+      live_bad_fee: "Esse valor não é possível para estes clubes. Nada foi alterado.",
       live_other_gender: "Esse clube não é do mesmo género do jogador. Nada foi alterado.",
       live_same_club: "O jogador já está nesse clube.",
       live_club_not_found: "Clube não encontrado no jogo. Confirma se a carreira aberta é a deste save.",
@@ -160,7 +166,11 @@ const TEXT = {
     transfer: "Transfer",
     transferTo: "New club",
     transferRoute: (from, to) => `${from} → ${to ?? "…"}`,
-    transferHint: "Save a copy of the career first and leave the game on one screen, without advancing days. The contract stays and can be edited afterwards.",
+    transferHint: "Save a copy of the career first and leave the game on one screen, without advancing days. The contract stays and can be edited afterwards. A loan ends and an agreement with another club is cancelled. The game adds no news or history. If the player leaves your club, check your tactics.",
+    transferFreeHint: "Save a copy of the career first and leave the game on one screen, without advancing days. The player signs for two years on a normal wage for the squad, which can be edited afterwards. The contract comes from an amateur at a small club, who is left without one.",
+    transferUntested: "Experimental: nobody has tested transfers on macOS. They may close the game or damage the career.",
+    transferFee: "Fee in pounds (optional)",
+    releasedPlayer: (name) => ` ${name} is now without a club.`,
     transferring: "Transferring…",
     transferred: (club) => `Transferred to ${club}. Advance one day to see it in the game.`,
     apply: "Apply in game",
@@ -280,8 +290,10 @@ const TEXT = {
       live_game_open: "Close FM27 to open it with the editor.",
       live_not_installed: "FM27 or the editor module could not be found.",
       live_undo_failed: "The original values could not be stored. Nothing was changed.",
-      live_no_contract: "Only players with a contract can be transferred. Nothing was changed.",
-      live_on_loan: "This player is on loan. Nothing was changed.",
+      live_no_contract: "The game still ties this player to a team, but without a contract. Nothing was changed.",
+      live_on_loan: "The club that loaned this player out could not be found. Nothing was changed.",
+      live_no_amateur: "There is no contract this free agent can use. Nothing was changed.",
+      live_bad_fee: "That fee is not possible for these clubs. Nothing was changed.",
       live_other_gender: "That club is not of the player's gender. Nothing was changed.",
       live_same_club: "The player is already at that club.",
       live_club_not_found: "Club not found in the game. Check that the open career is the one in this save.",
@@ -319,6 +331,7 @@ const STAT_VALUE = 65;
 const STAT_HEIGHT = 66;
 const STAT_WAGE = 67;
 const STAT_NAME = 68;
+const MAX_FEE = 2_000_000_000;
 const MAX_CLUB_SUGGESTIONS = 20;
 const LIVE_POLL_MS = 3000;
 const LIVE_POLL_ATTEMPTS = 60;
@@ -382,7 +395,8 @@ let searchTurn = 0;
 let shownPlayers = 0;
 let clubs = [];
 let destinations = [];
-let transfersSupported = false;
+let transfersUntested = false;
+let feesSupported = false;
 let liveConnected = false;
 let liveSupported = null;
 let changes = new Map();
@@ -492,9 +506,7 @@ function playerTitle(player) {
     const actions = make("div", undefined, "title-actions");
     const change = changes.get(playerKey(player));
     if (change) actions.append(titleButton(text.restoreOne, () => restore(change.address).catch(fail)));
-    if (transfersSupported && !player.freeAgent) {
-      actions.append(titleButton(text.transfer, () => openTransfer(player)));
-    }
+    actions.append(titleButton(text.transfer, () => openTransfer(player)));
     actions.append(titleButton(text.edit, () => openEditor(player).catch(fail)));
     title.append(actions);
   }
@@ -978,6 +990,14 @@ function openTransfer(player) {
   input.placeholder = text.transferTo;
   input.setAttribute("aria-label", text.transferTo);
   input.setAttribute("list", list.id);
+  const fee = make("input", undefined, "transfer-club");
+  fee.type = "number";
+  fee.min = 0;
+  fee.max = MAX_FEE;
+  fee.step = 1;
+  fee.placeholder = text.transferFee;
+  fee.setAttribute("aria-label", text.transferFee);
+  fee.hidden = !feesSupported || player.freeAgent;
   const apply = make("button", text.transfer, "primary");
   apply.type = "button";
   apply.disabled = true;
@@ -996,11 +1016,12 @@ function openTransfer(player) {
   });
   apply.addEventListener("click", async () => {
     const club = chosen;
-    const controls = [input, apply, cancel];
+    if (!fee.reportValidity()) return;
+    const controls = [input, fee, apply, cancel];
     controls.forEach((control) => { control.disabled = true; });
     apply.textContent = text.transferring;
     try {
-      await transferPlayer(player, club);
+      await transferPlayer(player, club, Number(fee.value));
     } catch (error) {
       controls.forEach((control) => { control.disabled = false; });
       apply.textContent = text.transfer;
@@ -1010,22 +1031,27 @@ function openTransfer(player) {
 
   const actions = make("div", undefined, "edit-actions");
   actions.append(apply, cancel);
-  el("detail").replaceChildren(make("h1", player.name), route, input, list, make("p", text.transferHint, "meta"), actions);
+  const hints = [player.freeAgent ? text.transferFreeHint : text.transferHint];
+  if (transfersUntested) hints.unshift(text.transferUntested);
+  el("detail").replaceChildren(make("h1", player.name), route, input, fee, list, ...hints.map((hint) => make("p", hint, "meta")), actions);
   el("detail").scrollTop = 0;
   input.focus();
 }
 
-async function transferPlayer(player, club) {
+async function transferPlayer(player, club, fee) {
   notify(text.locating);
   const key = playerKey(player);
   const live = await invoke("live_locate", { key, positions: player.positions, attributes: player.attributes });
   notify(text.transferring);
-  await invoke("live_transfer", { request: { key, name: player.name, address: live.address, team: club.team } });
-  originalClubs.set(key, originalClubs.get(key) ?? player.club);
+  const request = { key, name: player.name, address: live.address, team: club.team, fee };
+  const { released } = await invoke("live_transfer", { request });
+  const before = { club: player.club, freeAgent: player.freeAgent };
+  originalClubs.set(key, originalClubs.get(key) ?? before);
   player.club = club.name;
+  player.freeAgent = false;
   await refreshChanges();
   if (editing?.player === player) closeTransfer(player);
-  notify(text.transferred(club.name));
+  notify(text.transferred(club.name) + (released ? text.releasedPlayer(released) : ""));
 }
 
 function showChanges() {
@@ -1042,7 +1068,7 @@ async function refreshChanges() {
 function showRestored(restored) {
   for (const { key } of restored) {
     if (currentPlayer && key === playerKey(currentPlayer) && originalClubs.has(key)) {
-      currentPlayer.club = originalClubs.get(key);
+      Object.assign(currentPlayer, originalClubs.get(key));
     }
     originalClubs.delete(key);
   }
@@ -1081,7 +1107,8 @@ async function checkLive() {
   const status = await invoke("live_status");
   if (status.supported !== liveSupported) {
     liveSupported = status.supported;
-    transfersSupported = status.transfers;
+    transfersUntested = status.transfersUntested;
+    feesSupported = status.fees;
     showLive();
   }
   if (status.outdated) fail({ code: "live_outdated" });

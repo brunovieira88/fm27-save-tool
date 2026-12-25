@@ -1,5 +1,5 @@
 //! Moving a player to another club in the running game. A player belongs to a
-//! team in four places: the player object, the contract (twice) and the
+//! team in several places: the player object, the contract (twice) and the
 //! team's list of players. The list has a fixed size and the editor cannot
 //! ask the game for memory, so a full list trades places with a longer one
 //! that already exists: every list keeps exactly one owner.
@@ -13,32 +13,80 @@ pub const PLAYER_TEAM_OFFSET: u64 = 32;
 /// Lists point to the start of the player object, this far before the ratings.
 pub const PLAYER_START_OFFSET: u64 = 336;
 /// Counted from the position ratings, like the ones in `contract`.
-pub const PLAYER_JOINED_OFFSET: u64 = 264;
+pub const PLAYER_JOINED_OFFSET: u64 = 256;
 pub const PLAYER_PERSON_OFFSET: u64 = 312;
-pub const PLAYER_FLAGS_OFFSET: u64 = 337;
+/// An object with the player's loan, B team contract and the contracts agreed
+/// for later. Players without any of these have none.
+pub const PLAYER_AGREEMENTS_OFFSET: u64 = 488;
+/// Players who are also staff have this much more before the person.
+pub const STAFF_LEN: u64 = 248;
+/// Counted from the person: the unique id, which is stored twice in a row.
+pub const PERSON_UID_OFFSET: u64 = 12;
+pub const PERSON_FLAGS_OFFSET: u64 = 25;
 pub const FEMALE_FLAG: u8 = 0x10;
+/// Pointers to the first name and the surname.
+pub const PERSON_NAMES_OFFSET: u64 = 80;
+/// Pointers in the agreements object: the loan and the B team contract now,
+/// then the contract and the B team contract agreed for later.
+pub const AGREEMENT_COUNT: usize = 4;
+pub const LOAN_INDEX: usize = 0;
+pub const CURRENT_AGREEMENTS: usize = 2;
 
 pub const TEAM_LEN: usize = 184;
 /// The team's id, the same the save uses for a player's club.
 pub const TEAM_ID_OFFSET: usize = 8;
 const TEAM_CLUB_OFFSET: usize = 48;
 const TEAM_PLAYERS_OFFSET: usize = 56;
+/// Pointers to the captain and the vice-captain, empty without one.
+pub const TEAM_CAPTAINS_OFFSET: u64 = 136;
+pub const CAPTAIN_COUNT: u64 = 2;
 /// 0 for a club's main team; reserve and youth teams have other values.
 const TEAM_KIND_OFFSET: usize = 176;
 const MAIN_TEAM: u8 = 0;
+/// The begin and end of a club's list of teams.
+pub const CLUB_TEAMS_OFFSET: u64 = 24;
+pub const MAX_CLUB_TEAMS: u64 = 64;
+pub const CLUB_FINANCE_OFFSET: u64 = 336;
+/// Pounds, as a signed 32 bit number, in the finance object.
+pub const BALANCE_OFFSET: u64 = 12;
 const POINTER_LEN: usize = 8;
 /// The longest list seen has 104 players. More would not fit in one write.
 const MAX_PLAYERS: u64 = 512;
 
-/// Where a player is, or should be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a player is, or should be. A free agent has zeros and no team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placement {
     pub team: u64,
+    /// The teams that list the player: on loan, the owner's too.
+    pub squads: Vec<u64>,
+    pub contract: u64,
     /// The club's main team, also when the player is in another of its teams.
     pub contract_team: u64,
+    /// The same team in most contracts.
+    pub contract_second: u64,
     /// The arrival date as the game stores it, in the contract and the player.
     pub contract_joined: [u8; DATE_LEN],
     pub player_joined: [u8; DATE_LEN],
+    pub agreements: u64,
+}
+
+impl Placement {
+    pub fn is_free(&self) -> bool {
+        self.contract == 0
+    }
+
+    pub fn free(player_joined: [u8; DATE_LEN]) -> Self {
+        Self {
+            team: 0,
+            squads: Vec::new(),
+            contract: 0,
+            contract_team: 0,
+            contract_second: 0,
+            contract_joined: [0; DATE_LEN],
+            player_joined,
+            agreements: 0,
+        }
+    }
 }
 
 /// A team object and its list of players.
@@ -122,55 +170,79 @@ impl Team {
     }
 }
 
-/// How the player's new team gets room for one more.
+/// What a team needs from another one to take one more player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Room {
-    /// Its own list has a free place.
-    Own,
-    /// It trades lists with the team the player leaves.
-    Origin,
-    /// It trades lists with a third team, which stays as it was.
-    Donor,
+pub struct Need {
+    pub count: usize,
+    pub room: usize,
 }
 
-/// `None` when only a third team's list can make room.
-pub fn room_without_donor(from: &Team, to: &Team) -> Option<Room> {
-    if to.room() > to.count() {
-        Some(Room::Own)
-    } else if from.room() > to.count() && from.count() <= to.room() + 1 {
-        Some(Room::Origin)
-    } else {
-        None
+/// Two teams can trade lists when each fits in the other's, with a place left.
+pub fn can_donate(donor: &Team, need: Need) -> bool {
+    donor.room() > need.count && donor.count() <= need.room
+}
+
+/// Several teams changing players among themselves. Nothing is written until
+/// the end, so every step sees the result of the ones before.
+pub struct Squads {
+    teams: Vec<Team>,
+    players: Vec<Vec<u64>>,
+    /// Which team's list each one has now.
+    storage: Vec<usize>,
+}
+
+impl Squads {
+    pub fn new(teams: Vec<Team>) -> Self {
+        let players = teams.iter().map(Team::players).collect();
+        let storage = (0..teams.len()).collect();
+        Self { teams, players, storage }
     }
-}
 
-/// A third team can trade lists when each fits in the other's.
-pub fn can_donate(donor: &Team, to: &Team) -> bool {
-    donor.room() > to.count() && donor.count() <= to.room()
-}
-
-/// The writes that take a player out of one list and put it in another.
-/// Nothing when the lists do not hold what they should.
-pub fn list_writes(player: u64, from: &Team, to: &Team, donor: Option<&Team>) -> Option<Vec<Write>> {
-    let (mut leaving, mut joining) = (from.players(), to.players());
-    if leaving.iter().filter(|&&other| other == player).count() != 1 || joining.contains(&player) {
-        return None;
+    fn index(&self, team: u64) -> Option<usize> {
+        self.teams.iter().position(|known| known.address == team)
     }
-    leaving.retain(|&other| other != player);
-    joining.push(player);
-    let room = room_without_donor(from, to).unwrap_or(Room::Donor);
-    let writes = match (room, donor) {
-        (Room::Own, _) => [from.store(&leaving, from), to.store(&joining, to)].concat(),
-        (Room::Origin, _) => [from.store(&leaving, to), to.store(&joining, from)].concat(),
-        (Room::Donor, Some(donor)) if can_donate(donor, to) => [
-            from.store(&leaving, from),
-            to.store(&joining, donor),
-            donor.store(&donor.players(), to),
-        ]
-        .concat(),
-        (Room::Donor, _) => return None,
-    };
-    Some(writes)
+
+    fn room(&self, index: usize) -> usize {
+        self.teams[self.storage[index]].room()
+    }
+
+    /// False when the team does not list the player exactly once.
+    pub fn remove(&mut self, team: u64, player: u64) -> bool {
+        let Some(index) = self.index(team) else {
+            return false;
+        };
+        let count = self.players[index].len();
+        self.players[index].retain(|&other| other != player);
+        self.players[index].len() + 1 == count
+    }
+
+    /// Trades lists with another team when there is no room. Without one that
+    /// fits, returns what a further team must have.
+    pub fn add(&mut self, team: u64, player: u64) -> Option<Result<(), Need>> {
+        let index = self.index(team)?;
+        if self.players[index].contains(&player) {
+            return None;
+        }
+        let need = Need { count: self.players[index].len(), room: self.room(index) };
+        if need.room <= need.count {
+            let fits = |&other: &usize| {
+                other != index
+                    && self.room(other) > need.count
+                    && self.players[other].len() <= need.room
+            };
+            let Some(other) = (0..self.teams.len()).find(fits) else {
+                return Some(Err(need));
+            };
+            self.storage.swap(index, other);
+        }
+        self.players[index].push(player);
+        Some(Ok(()))
+    }
+
+    pub fn writes(&self) -> Vec<Write> {
+        let teams = self.teams.iter().zip(&self.players).zip(&self.storage);
+        teams.flat_map(|((team, players), &list)| team.store(players, &self.teams[list])).collect()
+    }
 }
 
 #[cfg(test)]
@@ -242,53 +314,74 @@ pub mod tests {
         assert_eq!(Team::read(0, &team_object(1, 0x99, 0, [0, 8, 8])), None);
     }
 
+    /// Moves player 1 between two teams, with the others' help.
+    fn moved(teams: &[&Team]) -> Result<Vec<Vec<u64>>, Need> {
+        let mut squads = Squads::new(teams.iter().map(|&team| team.clone()).collect());
+        assert!(squads.remove(teams[0].address, 1));
+        squads.add(teams[1].address, 1).unwrap()?;
+        Ok(after(&squads.writes(), teams))
+    }
+
     #[test]
     fn uses_the_new_teams_own_room() {
-        let (from, to) = (team(0x10_0000, &[1, 2, 3], 3), team(0x20_0000, &[7], 2));
-        assert_eq!(room_without_donor(&from, &to), Some(Room::Own));
-        let writes = list_writes(2, &from, &to, None).unwrap();
-        assert_eq!(after(&writes, &[&from, &to]), [vec![1, 3], vec![7, 2]]);
+        let (from, to) = (team(0x10_0000, &[3, 1, 2], 3), team(0x20_0000, &[7], 2));
+        assert_eq!(moved(&[&from, &to]).unwrap(), [vec![3, 2], vec![7, 1]]);
     }
 
     #[test]
     fn trades_lists_with_the_old_team() {
         let (from, to) = (team(0x10_0000, &[1, 2, 3], 3), team(0x20_0000, &[7, 8], 2));
-        assert_eq!(room_without_donor(&from, &to), Some(Room::Origin));
-        let writes = list_writes(1, &from, &to, None).unwrap();
-        assert_eq!(after(&writes, &[&from, &to]), [vec![2, 3], vec![7, 8, 1]]);
+        assert_eq!(moved(&[&from, &to]).unwrap(), [vec![2, 3], vec![7, 8, 1]]);
     }
 
     #[test]
     fn trades_lists_with_a_third_team() {
         let (from, to) = (team(0x10_0000, &[1], 1), team(0x20_0000, &[7, 8], 2));
+        let need = Need { count: 2, room: 2 };
+        assert_eq!(moved(&[&from, &to]), Err(need));
         let donor = team(0x30_0000, &[5], 4);
-        assert_eq!(room_without_donor(&from, &to), None);
-        assert_eq!(list_writes(1, &from, &to, None), None);
-        let writes = list_writes(1, &from, &to, Some(&donor)).unwrap();
-        assert_eq!(after(&writes, &[&from, &to, &donor]), [vec![], vec![7, 8, 1], vec![5]]);
+        assert!(can_donate(&donor, need));
+        assert_eq!(moved(&[&from, &to, &donor]).unwrap(), [vec![], vec![7, 8, 1], vec![5]]);
     }
 
     #[test]
     fn refuses_a_third_team_that_does_not_fit() {
         let (from, to) = (team(0x10_0000, &[1], 1), team(0x20_0000, &[7, 8], 2));
         for donor in [team(0x30_0000, &[5], 2), team(0x30_0000, &[4, 5, 6], 4)] {
-            assert_eq!(list_writes(1, &from, &to, Some(&donor)), None);
+            assert!(!can_donate(&donor, Need { count: 2, room: 2 }));
+            assert!(moved(&[&from, &to, &donor]).is_err());
         }
     }
 
     #[test]
     fn gives_an_empty_team_its_first_list() {
         let (from, to) = (team(0x10_0000, &[1], 1), team(0x20_0000, &[], 0));
-        let writes = list_writes(1, &from, &to, None).unwrap();
-        assert_eq!(after(&writes, &[&from, &to]), [vec![], vec![1]]);
+        assert_eq!(moved(&[&from, &to]).unwrap(), [vec![], vec![1]]);
+    }
+
+    #[test]
+    fn moves_several_players_at_once() {
+        // Both teams need room, and only one list is long enough at a time.
+        let teams = [
+            team(0x10_0000, &[1, 2], 2),
+            team(0x20_0000, &[7], 1),
+            team(0x30_0000, &[8, 9], 2),
+            team(0x40_0000, &[5], 4),
+        ];
+        let teams: Vec<&Team> = teams.iter().collect();
+        let mut squads = Squads::new(teams.iter().map(|&team| team.clone()).collect());
+        assert!(squads.remove(0x10_0000, 1));
+        assert_eq!(squads.add(0x30_0000, 1), Some(Ok(())));
+        assert_eq!(squads.add(0x20_0000, 1), Some(Ok(())));
+        assert_eq!(after(&squads.writes(), &teams), [vec![2], vec![7, 1], vec![8, 9, 1], vec![5]]);
     }
 
     #[test]
     fn refuses_a_player_the_lists_do_not_agree_on() {
-        let (from, to) = (team(0x10_0000, &[1, 2], 2), team(0x20_0000, &[7, 1], 3));
-        assert_eq!(list_writes(9, &from, &to, None), None);
-        assert_eq!(list_writes(1, &from, &to, None), None);
-        let twice = team(0x10_0000, &[2, 2], 2);
-        assert_eq!(list_writes(2, &twice, &to, None), None);
+        let mut squads = Squads::new(vec![team(0x10_0000, &[2, 2], 2), team(0x20_0000, &[7, 1], 3)]);
+        assert!(!squads.remove(0x10_0000, 9));
+        assert!(!squads.remove(0x10_0000, 2));
+        assert_eq!(squads.add(0x20_0000, 1), None);
+        assert_eq!(squads.add(0x99, 1), None);
     }
 }

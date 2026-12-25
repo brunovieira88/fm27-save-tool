@@ -9,10 +9,10 @@ pub const LEN: usize = 200;
 pub const VTABLE_LEN: usize = 8;
 /// Pointers to the person and to the main team of the club, objects with a
 /// vtable of their own. The team is stored twice.
-const PERSON_OFFSET: usize = 8;
+pub const PERSON_OFFSET: usize = 8;
 pub const CLUB_OFFSET: usize = 16;
 pub const SECOND_CLUB_OFFSET: u64 = 24;
-const WAGE_OFFSET: usize = 32;
+pub const WAGE_OFFSET: usize = 32;
 /// When the contract was signed, as the game's contract screen shows it.
 const START_OFFSET: usize = 68;
 const END_OFFSET: usize = 72;
@@ -23,6 +23,11 @@ pub const JOINED_OFFSET: usize = 76;
 const STATUS_OFFSET: usize = 84;
 const MAX_STATUS: u8 = 30;
 const TYPE_OFFSET: usize = 195;
+const PROFESSIONAL: u8 = 1;
+const AMATEUR: u8 = 2;
+/// The last day of June, when most contracts end.
+const LAST_DAY: u16 = 181;
+const NEW_CONTRACT_YEARS: u16 = 2;
 /// Bonuses and clauses: a list of begin, end and capacity pointers.
 const CLAUSES_OFFSET: usize = 104;
 pub const CLAUSE_LEN: usize = 8;
@@ -200,12 +205,42 @@ impl Layout {
     }
 }
 
+impl Layout {
+    /// An amateur contract with nothing in it that belongs to its player.
+    pub fn can_be_reused(&self) -> bool {
+        self.kind == AMATEUR && self.wage == 0 && self.clauses_begin == 0
+    }
+}
+
+/// Turns an amateur's contract into another player's, signed today. Without a
+/// wage it stays an amateur contract.
+pub fn signed(object: &[u8], person: u64, team: u64, wage: u32, today: Date) -> Vec<u8> {
+    let mut bytes = object.to_vec();
+    let mut set = |offset: usize, new: &[u8]| bytes[offset..offset + new.len()].copy_from_slice(new);
+    set(PERSON_OFFSET, &person.to_le_bytes());
+    set(CLUB_OFFSET, &team.to_le_bytes());
+    set(SECOND_CLUB_OFFSET as usize, &team.to_le_bytes());
+    set(WAGE_OFFSET, &wage.to_le_bytes());
+    set(START_OFFSET, &today.bytes(0));
+    set(JOINED_OFFSET, &today.bytes(0));
+    let end = Date { year: today.year + NEW_CONTRACT_YEARS, day: LAST_DAY };
+    set(END_OFFSET, &end.bytes(0));
+    set(TYPE_OFFSET, &[if wage == 0 { AMATEUR } else { PROFESSIONAL }]);
+    bytes
+}
+
 /// One write: the bytes at an address before and after.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Write {
     pub address: u64,
     pub expected: Vec<u8>,
     pub new: Vec<u8>,
+}
+
+impl Write {
+    pub fn new(address: u64, expected: &[u8], new: &[u8]) -> Self {
+        Self { address, expected: expected.to_vec(), new: new.to_vec() }
+    }
 }
 
 /// Checks that new values fit in the object the game made.
@@ -349,6 +384,23 @@ pub mod tests {
             bytes[at..at + 8].copy_from_slice(&pointer.to_le_bytes());
         }
         bytes
+    }
+
+    #[test]
+    fn signs_a_free_agent_with_an_amateurs_contract() {
+        let mut amateur = object(0x77, 0, 0, 0);
+        amateur[TYPE_OFFSET] = AMATEUR;
+        assert!(!Layout::read(&amateur).unwrap().can_be_reused());
+        amateur[WAGE_OFFSET..WAGE_OFFSET + 4].fill(0);
+        assert!(Layout::read(&amateur).unwrap().can_be_reused());
+        let today = Date { year: 2028, day: 300 };
+        let layout = Layout::read(&signed(&amateur, 0x55, 0x88, 1500, today)).unwrap();
+        assert_eq!((layout.person, layout.club, layout.wage), (0x55, 0x88, 1500));
+        assert_eq!((layout.start, layout.joined), (today, today));
+        assert_eq!(layout.end, Some(Date { year: 2030, day: 181 }));
+        assert_eq!(layout.kind, PROFESSIONAL);
+        let unpaid = Layout::read(&signed(&amateur, 0x55, 0x88, 0, today)).unwrap();
+        assert_eq!(unpaid.kind, AMATEUR);
     }
 
     #[test]

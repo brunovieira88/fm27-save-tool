@@ -14,7 +14,11 @@ pub enum WriteError {
     ReadFailed,
     Unexpected,
     WriteFailed,
+    CannotPause,
 }
+
+/// One change: an address, the bytes it must hold and the bytes it gets.
+pub type Change = (u64, Vec<u8>, Vec<u8>);
 
 fn differences(a: &[u8], b: &[u8], limit: usize) -> usize {
     let mut found = 0;
@@ -131,6 +135,49 @@ pub fn write_checked(memory: &impl Memory, address: u64, expected: &[u8], new: &
     }
 }
 
+/// Makes every change with the process stopped, or none of them. Everything
+/// is checked and allocated before the process stops: see `Memory::pause`.
+pub fn apply_checked(memory: &impl Memory, changes: &[Change]) -> Result<(), WriteError> {
+    let regions = memory.data_regions();
+    for (address, expected, new) in changes {
+        if new.len() > MAX_WRITE_LEN {
+            return Err(WriteError::TooLong);
+        }
+        if expected.len() != new.len() {
+            return Err(WriteError::LengthMismatch);
+        }
+        if !regions.iter().any(|region| region.contains(*address, new.len() as u64)) {
+            return Err(WriteError::NotData);
+        }
+    }
+    let mut current = [0u8; MAX_WRITE_LEN];
+    let paused = memory.pause().ok_or(WriteError::CannotPause)?;
+    let result = apply_paused(memory, changes, &mut current);
+    drop(paused);
+    result
+}
+
+fn apply_paused(memory: &impl Memory, changes: &[Change], current: &mut [u8]) -> Result<(), WriteError> {
+    for (address, expected, _) in changes {
+        let current = &mut current[..expected.len()];
+        if !memory.read(*address, current) {
+            return Err(WriteError::ReadFailed);
+        }
+        if current != expected.as_slice() {
+            return Err(WriteError::Unexpected);
+        }
+    }
+    for (done, (address, _, new)) in changes.iter().enumerate() {
+        if !memory.write(*address, new) {
+            for (address, expected, _) in changes[..done].iter().rev() {
+                memory.write(*address, expected);
+            }
+            return Err(WriteError::WriteFailed);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +214,10 @@ mod tests {
             let start = (address - self.start) as usize;
             self.bytes.borrow_mut()[start..start + bytes.len()].copy_from_slice(bytes);
             true
+        }
+
+        fn pause(&self) -> Option<Box<dyn std::any::Any>> {
+            Some(Box::new(()))
         }
     }
 
@@ -242,6 +293,21 @@ mod tests {
         let memory = memory_with_pattern_at(100, 500);
         assert_eq!(write_checked(&memory, 0x10, b"attr", b"ATTR"), Err(WriteError::NotData));
         assert_eq!(write_checked(&memory, 0x1000 + 498, b"attr", b"ATTR"), Err(WriteError::NotData));
+    }
+
+    #[test]
+    fn makes_every_change_or_none() {
+        let memory = memory_with_pattern_at(100, 500);
+        let change = |at: u64, old: &[u8], new: &[u8]| (0x1000 + at, old.to_vec(), new.to_vec());
+        let good = [change(100, b"attr", b"ATTR"), change(200, &[0, 0], &[1, 2])];
+        assert_eq!(apply_checked(&memory, &good), Ok(()));
+        assert_eq!(&memory.bytes.borrow()[100..104], b"ATTR");
+        assert_eq!(&memory.bytes.borrow()[200..202], [1, 2]);
+        let bad = [change(100, b"ATTR", b"attr"), change(200, &[0, 0], &[3, 3])];
+        assert_eq!(apply_checked(&memory, &bad), Err(WriteError::Unexpected));
+        assert_eq!(&memory.bytes.borrow()[100..104], b"ATTR");
+        let outside = [change(100, b"ATTR", b"attr"), change(499, &[0, 0], &[3, 3])];
+        assert_eq!(apply_checked(&memory, &outside), Err(WriteError::NotData));
     }
 
     #[test]
