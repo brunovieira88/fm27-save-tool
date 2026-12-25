@@ -18,6 +18,12 @@ pub trait Memory {
     fn read(&self, address: u64, buffer: &mut [u8]) -> bool;
     fn write(&self, address: u64, bytes: &[u8]) -> bool;
 
+    /// Stops the process until the returned value is dropped, so it never sees
+    /// a change made of several writes half done. Nothing where unsupported.
+    fn pause(&self) -> Option<Box<dyn std::any::Any>> {
+        None
+    }
+
     /// The process whose memory this is.
     fn pid(&self) -> u32 {
         std::process::id()
@@ -46,8 +52,40 @@ mod windows_process {
     };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ,
-        PROCESS_VM_WRITE,
+        PROCESS_SUSPEND_RESUME, PROCESS_VM_WRITE,
     };
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtSuspendProcess(process: HANDLE) -> i32;
+        fn NtResumeProcess(process: HANDLE) -> i32;
+    }
+
+    /// Resumes the process when dropped, also after an error or a panic.
+    struct Paused(HANDLE);
+
+    impl Paused {
+        fn new(pid: u32) -> Option<Self> {
+            let handle = unsafe { OpenProcess(PROCESS_SUSPEND_RESUME, 0, pid) };
+            if handle.is_null() {
+                return None;
+            }
+            if unsafe { NtSuspendProcess(handle) } < 0 {
+                unsafe { CloseHandle(handle) };
+                return None;
+            }
+            Some(Self(handle))
+        }
+    }
+
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            unsafe {
+                NtResumeProcess(self.0);
+                CloseHandle(self.0);
+            }
+        }
+    }
 
     pub struct ProcessMemory {
         handle: HANDLE,
@@ -135,6 +173,10 @@ mod windows_process {
                 )
             };
             ok != 0 && copied == bytes.len()
+        }
+
+        fn pause(&self) -> Option<Box<dyn std::any::Any>> {
+            Paused::new(self.pid).map(|paused| Box::new(paused) as Box<dyn std::any::Any>)
         }
 
         fn pid(&self) -> u32 {

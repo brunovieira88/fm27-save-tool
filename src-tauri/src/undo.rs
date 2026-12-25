@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::contract;
+use crate::transfer::Placement;
 
 /// Bytes that may differ from what was recorded, for values the game changed
 /// since. More than this means the memory no longer holds the same player.
@@ -29,6 +30,13 @@ pub struct ContractChange {
     pub applied: contract::Values,
 }
 
+/// A player the editor moved to another club.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferChange {
+    pub original: Placement,
+    pub applied: Placement,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Change {
     pub key: String,
@@ -39,11 +47,13 @@ pub struct Change {
     /// Logs from before contracts could be edited have none.
     #[serde(default)]
     pub contract: Option<ContractChange>,
+    #[serde(default)]
+    pub transfer: Option<TransferChange>,
 }
 
 impl Change {
     fn changes_something(&self) -> bool {
-        self.original != self.applied || self.contract.is_some()
+        self.original != self.applied || self.contract.is_some() || self.transfer.is_some()
     }
 }
 
@@ -63,9 +73,19 @@ fn record_contract(known: &mut Option<ContractChange>, change: Option<ContractCh
     }
 }
 
+/// Keeps where the player was before the first transfer.
+fn record_transfer(known: &mut Option<TransferChange>, change: Option<TransferChange>) {
+    let Some(change) = change else {
+        return;
+    };
+    let original = known.as_ref().map_or(change.original, |known| known.original);
+    let moved = original.team != change.applied.team;
+    *known = moved.then_some(TransferChange { original, applied: change.applied });
+}
+
 /// What was changed in one run of the game. Addresses mean nothing in another
 /// run, so the log names the process and its marker, which changes every launch.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct UndoLog {
     pub pid: String,
     pub marker: Vec<u8>,
@@ -112,6 +132,7 @@ impl UndoLog {
                 applied.potential = merged(applied.potential, before.potential, after.potential);
                 applied.peak = merged(applied.peak, before.peak, after.peak);
                 record_contract(&mut known.contract, change.contract);
+                record_transfer(&mut known.transfer, change.transfer);
             }
             None => {
                 let mut change = change;
@@ -166,6 +187,7 @@ mod tests {
             original,
             applied,
             contract: None,
+            transfer: None,
         }
     }
 
@@ -194,6 +216,33 @@ mod tests {
         let log = UndoLog::load(&path);
         assert_eq!(log.changes.len(), 1);
         assert_eq!(log.changes[0].contract, None);
+        assert_eq!(log.changes[0].transfer, None);
+    }
+
+    fn moved(from: u64, to: u64) -> Change {
+        let placement = |team| Placement {
+            team,
+            contract_team: team,
+            contract_joined: [1; 4],
+            player_joined: [1; 4],
+        };
+        let mut change = change(0x1000, snapshot(60, 150), snapshot(60, 150));
+        change.transfer = Some(TransferChange { original: placement(from), applied: placement(to) });
+        change
+    }
+
+    #[test]
+    fn keeps_the_first_club_across_transfers() {
+        let mut log = UndoLog::for_game("1".into(), vec![1; 8]);
+        log.record(moved(1, 2));
+        log.record(moved(2, 3));
+        let transfer = log.changes[0].transfer.as_ref().unwrap();
+        assert_eq!((transfer.original.team, transfer.applied.team), (1, 3));
+        log.record(change(0x1000, snapshot(60, 150), edited(2, 80)));
+        assert!(log.changes[0].transfer.is_some());
+        log.record(change(0x1000, edited(2, 80), snapshot(60, 150)));
+        log.record(moved(3, 1));
+        assert!(log.changes.is_empty());
     }
 
     #[test]

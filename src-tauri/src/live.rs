@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -7,7 +8,8 @@ use fm_save::{ATTRIBUTE_COUNT, POSITION_COUNT};
 use serde::{Deserialize, Serialize};
 
 use crate::contract::{self, Layout, Values};
-use crate::undo::{self, Change, ContractChange, Snapshot, UndoLog};
+use crate::transfer::{self, Placement, Room, Team};
+use crate::undo::{self, Change, ContractChange, Snapshot, TransferChange, UndoLog};
 
 const STEAM_APP_ID: &str = "4530370";
 const UNDO_FILE: &str = "com.brunovieira.fm27savetool/originals.json";
@@ -35,6 +37,13 @@ pub enum LiveError {
     GameOpen,
     NotInstalled,
     UndoFailed,
+    NoContract,
+    OnLoan,
+    OtherGender,
+    SameClub,
+    ClubNotFound,
+    NoRoom,
+    CannotPause,
 }
 
 impl LiveError {
@@ -48,6 +57,13 @@ impl LiveError {
             Self::GameOpen => "live_game_open",
             Self::NotInstalled => "live_not_installed",
             Self::UndoFailed => "live_undo_failed",
+            Self::NoContract => "live_no_contract",
+            Self::OnLoan => "live_on_loan",
+            Self::OtherGender => "live_other_gender",
+            Self::SameClub => "live_same_club",
+            Self::ClubNotFound => "live_club_not_found",
+            Self::NoRoom => "live_no_room",
+            Self::CannotPause => "live_cannot_pause",
         }
     }
 }
@@ -155,6 +171,11 @@ pub fn start_game(_module: &std::path::Path) -> Result<(), LiveError> {
 /// One request and its reply, in the module's text protocol.
 trait Link {
     fn ask(&mut self, line: &str) -> Result<String, LiveError>;
+
+    /// Stops the game until the returned value is dropped, where possible.
+    fn pause(&mut self) -> Option<Box<dyn Any>> {
+        None
+    }
 }
 
 /// Answers requests here, with the protocol code the macOS module also runs.
@@ -163,6 +184,10 @@ struct ProtocolLink<M: Memory>(M);
 impl<M: Memory> Link for ProtocolLink<M> {
     fn ask(&mut self, line: &str) -> Result<String, LiveError> {
         Ok(protocol::handle(&self.0, line))
+    }
+
+    fn pause(&mut self) -> Option<Box<dyn Any>> {
+        self.0.pause()
     }
 }
 
@@ -342,6 +367,18 @@ impl LiveSession {
         match self.undo.lock() {
             Ok(log) if log.pid == pid => (log.marker.clone(), log.changes.clone()),
             _ => (Vec::new(), Vec::new()),
+        }
+    }
+
+    fn log(&self) -> Result<UndoLog, LiveError> {
+        self.undo.lock().map(|log| log.clone()).map_err(|_| LiveError::UndoFailed)
+    }
+
+    /// Puts the log back as it was, after a change that was not made.
+    fn reset_log(&self, before: UndoLog) {
+        if let Ok(mut log) = self.undo.lock() {
+            *log = before;
+            let _ = log.save(&self.undo_path);
         }
     }
 
@@ -688,10 +725,290 @@ fn apply_with(
         original: live.clone(),
         applied: after.clone(),
         contract,
+        transfer: None,
     };
     session.record(&pid, &marker, change)?;
     write_state(client, address, &live, &after)?;
     apply_writes(client, &writes.unwrap_or_default())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferRequest {
+    pub key: String,
+    pub name: String,
+    pub address: String,
+    /// The id of the new club's main team, as in the save.
+    pub team: u32,
+}
+
+fn read_date(client: &mut Client, address: u64) -> Result<[u8; contract::DATE_LEN], LiveError> {
+    let bytes = client.read(address, contract::DATE_LEN)?;
+    bytes.try_into().map_err(|_| LiveError::Changed)
+}
+
+fn read_team(client: &mut Client, address: u64, vtable: &[u8]) -> Result<Team, LiveError> {
+    let object = client.read(address, transfer::TEAM_LEN)?;
+    let mut team = Team::read(address, &object)
+        .filter(|team| team.vtable == vtable)
+        .ok_or(LiveError::Changed)?;
+    if team.room() > 0 {
+        team.buffer = client.read(team.begin, team.room() * MARKER_LEN)?;
+    }
+    Ok(team)
+}
+
+/// Where the player is now. The contract must be the player's own and with the
+/// club of the player's team, which leaves out loans and free agents.
+fn read_placement(
+    client: &mut Client,
+    session: &LiveSession,
+    pid: &str,
+    player: u64,
+) -> Result<(Placement, Team, u64), LiveError> {
+    let found = read_contract(client, session, pid, player).map_err(|_| LiveError::NoContract)?;
+    if found.layout.person != player + transfer::PLAYER_PERSON_OFFSET {
+        return Err(LiveError::NoContract);
+    }
+    let address = read_u64(client, player - transfer::PLAYER_TEAM_OFFSET)?;
+    if address == 0 {
+        return Err(LiveError::NoContract);
+    }
+    let contract_team = found.layout.club;
+    let vtable = client.read(contract_team, MARKER_LEN)?;
+    if !is_object_marker(&vtable) {
+        return Err(LiveError::Changed);
+    }
+    let team = read_team(client, address, &vtable)?;
+    let contracted = read_team(client, contract_team, &vtable)?;
+    let second = read_u64(client, found.address + contract::SECOND_CLUB_OFFSET)?;
+    if contracted.club != team.club || second != contract_team {
+        return Err(LiveError::OnLoan);
+    }
+    let placement = Placement {
+        team: address,
+        contract_team,
+        contract_joined: read_date(client, found.address + contract::JOINED_OFFSET as u64)?,
+        player_joined: read_date(client, player + transfer::PLAYER_JOINED_OFFSET)?,
+    };
+    Ok((placement, team, found.address))
+}
+
+/// The team with this id. The save's id must lead to one main team only.
+fn find_team(client: &mut Client, vtable: &[u8], id: u32) -> Result<Team, LiveError> {
+    let reply = client.ask(&format!(
+        "NEAR {} {} 0",
+        fm_live::hex::encode(vtable),
+        fm_live::hex::encode(&id.to_le_bytes())
+    ))?;
+    let address = pick_match(&reply).map_err(|_| LiveError::ClubNotFound)?;
+    read_team(client, address - transfer::TEAM_ID_OFFSET as u64, vtable)
+        .ok()
+        .filter(Team::is_main)
+        .ok_or(LiveError::ClubNotFound)
+}
+
+fn is_female(client: &mut Client, player: u64) -> Result<bool, LiveError> {
+    let flags = client.read(player + transfer::PLAYER_FLAGS_OFFSET, 1)?;
+    Ok(flags[0] & transfer::FEMALE_FLAG != 0)
+}
+
+/// Every player of a donor must point back to it. A team object the game no
+/// longer uses would not pass, and its list may belong to something else.
+fn is_in_use(client: &mut Client, team: &Team) -> bool {
+    let players = team.players();
+    !players.is_empty()
+        && players.iter().all(|player| {
+            let link = player + transfer::PLAYER_START_OFFSET - transfer::PLAYER_TEAM_OFFSET;
+            read_u64(client, link).is_ok_and(|owner| owner == team.address)
+        })
+}
+
+/// The team with the fewest players that can trade lists with `to`.
+fn find_donor(client: &mut Client, from: &Team, to: &Team) -> Result<Team, LiveError> {
+    let reply = client.ask(&format!("ALL {}", fm_live::hex::encode(&to.vtable)))?;
+    let mut donors: Vec<Team> = Vec::new();
+    for address in reply.split_whitespace().skip(2).filter_map(parse_address) {
+        if address == from.address || address == to.address {
+            continue;
+        }
+        let Ok(object) = client.read(address, transfer::TEAM_LEN) else {
+            continue;
+        };
+        let team = Team::read(address, &object);
+        donors.extend(team.filter(|team| team.count() > 0 && transfer::can_donate(team, to)));
+    }
+    donors.sort_by_key(|team| (team.count(), team.room()));
+    for donor in donors {
+        let donor = read_team(client, donor.address, &to.vtable);
+        if let Some(donor) = donor.ok().filter(|donor| is_in_use(client, donor)) {
+            return Ok(donor);
+        }
+    }
+    Err(LiveError::NoRoom)
+}
+
+/// Every write that takes a player to `target`, from what the game holds now.
+fn transfer_writes(
+    client: &mut Client,
+    session: &LiveSession,
+    pid: &str,
+    player: u64,
+    target: &Placement,
+    donor: Option<u64>,
+) -> Result<Vec<contract::Write>, LiveError> {
+    let (now, from, contract_address) = read_placement(client, session, pid, player)?;
+    let to = read_team(client, target.team, &from.vtable)?;
+    let donor = donor.map(|address| read_team(client, address, &from.vtable)).transpose()?;
+    let start = player - transfer::PLAYER_START_OFFSET;
+    let mut writes =
+        transfer::list_writes(start, &from, &to, donor.as_ref()).ok_or(LiveError::Changed)?;
+    let mut link = |address: u64, expected: &[u8], new: &[u8]| {
+        if expected != new {
+            writes.push(contract::Write { address, expected: expected.to_vec(), new: new.to_vec() });
+        }
+    };
+    let (old, new) = (now.contract_team.to_le_bytes(), target.contract_team.to_le_bytes());
+    link(player - transfer::PLAYER_TEAM_OFFSET, &now.team.to_le_bytes(), &target.team.to_le_bytes());
+    link(contract_address + contract::CLUB_OFFSET as u64, &old, &new);
+    link(contract_address + contract::SECOND_CLUB_OFFSET, &old, &new);
+    let joined = contract_address + contract::JOINED_OFFSET as u64;
+    link(joined, &now.contract_joined, &target.contract_joined);
+    link(player + transfer::PLAYER_JOINED_OFFSET, &now.player_joined, &target.player_joined);
+    Ok(writes)
+}
+
+/// Makes every write or none: a refused one undoes those before it.
+fn apply_all(client: &mut Client, writes: &[contract::Write]) -> Result<(), LiveError> {
+    for (done, write) in writes.iter().enumerate() {
+        if let Err(error) = client.write(write.address, &write.expected, &write.new) {
+            for write in writes[..done].iter().rev() {
+                let _ = client.write(write.address, &write.new, &write.expected);
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// Moves a player with the game stopped. The slow searches come first, and
+/// everything is read again once nothing can change it.
+fn move_player(
+    client: &mut Client,
+    session: &LiveSession,
+    pid: &str,
+    player: u64,
+    target: &Placement,
+) -> Result<(), LiveError> {
+    let (_, from, _) = read_placement(client, session, pid, player)?;
+    let to = read_team(client, target.team, &from.vtable)?;
+    let donor = match transfer::room_without_donor(&from, &to) {
+        Some(Room::Own | Room::Origin) => None,
+        _ => Some(find_donor(client, &from, &to)?.address),
+    };
+    let _paused = client.link.pause().ok_or(LiveError::CannotPause)?;
+    let writes = transfer_writes(client, session, pid, player, target, donor)?;
+    apply_all(client, &writes)
+}
+
+/// Moves a player to a club's main team, keeping the contract.
+pub fn transfer(
+    session: &LiveSession,
+    request: &TransferRequest,
+    today: contract::Date,
+) -> Result<(), LiveError> {
+    transfer_with(&mut Client::connect()?, session, request, today)
+}
+
+/// Checks a transfer without changing anything.
+fn prepare_transfer(
+    client: &mut Client,
+    session: &LiveSession,
+    pid: &str,
+    player: u64,
+    team: u32,
+    today: contract::Date,
+) -> Result<(Placement, Placement), LiveError> {
+    let (original, from, _) = read_placement(client, session, pid, player)?;
+    let to = find_team(client, &from.vtable, team)?;
+    if to.club == from.club {
+        return Err(LiveError::SameClub);
+    }
+    if let Some(first) = to.players().first() {
+        let teammate = first + transfer::PLAYER_START_OFFSET;
+        if is_female(client, teammate)? != is_female(client, player)? {
+            return Err(LiveError::OtherGender);
+        }
+    }
+    let applied = Placement {
+        team: to.address,
+        contract_team: to.address,
+        contract_joined: today.over(original.contract_joined),
+        player_joined: today.over(original.player_joined),
+    };
+    Ok((original, applied))
+}
+
+fn transfer_with(
+    client: &mut Client,
+    session: &LiveSession,
+    request: &TransferRequest,
+    today: contract::Date,
+) -> Result<(), LiveError> {
+    let player = parse_address(&request.address).ok_or(LiveError::Changed)?;
+    let pid = client.pid()?;
+    let marker = session.cached(&pid).ok_or(LiveError::NotFound)?;
+    if !has_marker(client, player, &marker) {
+        return Err(LiveError::Changed);
+    }
+    let (original, applied) =
+        prepare_transfer(client, session, &pid, player, request.team, today)?;
+    let state = read_state(client, player)?;
+    let change = Change {
+        key: request.key.clone(),
+        name: request.name.clone(),
+        address: player,
+        original: state.clone(),
+        applied: state,
+        contract: None,
+        transfer: Some(TransferChange { original, applied }),
+    };
+    let before = session.log()?;
+    session.record(&pid, &marker, change)?;
+    move_player(client, session, &pid, player, &applied).inspect_err(|_| session.reset_log(before))
+}
+
+/// Takes a player back to the first club. An arrival date changed since then
+/// stays as it is.
+fn restore_transfer(
+    client: &mut Client,
+    session: &LiveSession,
+    pid: &str,
+    player: u64,
+    change: &TransferChange,
+) -> Result<(), LiveError> {
+    let (now, _, _) = read_placement(client, session, pid, player)?;
+    let kept = |now, applied, original| if now == applied { original } else { now };
+    let (applied, original) = (&change.applied, &change.original);
+    let target = Placement {
+        contract_joined: kept(now.contract_joined, applied.contract_joined, original.contract_joined),
+        player_joined: kept(now.player_joined, applied.player_joined, original.player_joined),
+        ..*original
+    };
+    move_player(client, session, pid, player, &target)
+}
+
+/// Whether the player must still go back. Fails when the game has moved the
+/// player somewhere else since.
+fn needs_move(client: &mut Client, player: u64, change: &TransferChange) -> Result<bool, LiveError> {
+    let team = read_u64(client, player - transfer::PLAYER_TEAM_OFFSET)?;
+    if team == change.applied.team {
+        Ok(true)
+    } else if team == change.original.team {
+        Ok(false)
+    } else {
+        Err(LiveError::Changed)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -759,6 +1076,8 @@ fn contract_restore_writes(
 
 fn restore_change(
     client: &mut Client,
+    session: &LiveSession,
+    pid: &str,
     change: &Change,
     marker: &[u8],
 ) -> Result<Snapshot, LiveError> {
@@ -771,8 +1090,15 @@ fn restore_change(
         Some(contract) => contract_restore_writes(client, change.address, contract)?,
         None => Vec::new(),
     };
+    let moved = match &change.transfer {
+        Some(transfer) if needs_move(client, change.address, transfer)? => Some(transfer),
+        _ => None,
+    };
     write_state(client, change.address, &live, &target)?;
     apply_writes(client, &contract)?;
+    if let Some(transfer) = moved {
+        restore_transfer(client, session, pid, change.address, transfer)?;
+    }
     Ok(target)
 }
 
@@ -792,7 +1118,7 @@ fn restore_with(
     let (marker, changes) = session.pending(&pid);
     let mut result = RestoreResult::default();
     for change in changes.iter().filter(|change| only.is_none_or(|only| only == change.address)) {
-        match restore_change(client, change, &marker) {
+        match restore_change(client, session, &pid, change, &marker) {
             Ok(target) => {
                 session.forget(change.address);
                 result.restored.push(RestoredPlayer {
@@ -811,6 +1137,8 @@ mod tests {
     use super::*;
     use crate::contract::tests::{clause, object as contract_object};
     use fm_live::memory::Region;
+    use crate::transfer::tests::team_object;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Arc;
 
     #[test]
@@ -855,6 +1183,9 @@ mod tests {
     /// The game's memory, served through the module's own protocol code.
     struct FakeGame {
         bytes: Mutex<Vec<u8>>,
+        can_pause: AtomicBool,
+        /// Writes to this address fail.
+        broken: AtomicU64,
     }
 
     impl Memory for FakeGame {
@@ -878,6 +1209,9 @@ mod tests {
         }
 
         fn write(&self, address: u64, bytes: &[u8]) -> bool {
+            if address == self.broken.load(Ordering::Relaxed) {
+                return false;
+            }
             let start = (address - self.data_regions()[0].start) as usize;
             self.bytes.lock().unwrap()[start..start + bytes.len()].copy_from_slice(bytes);
             true
@@ -885,6 +1219,11 @@ mod tests {
     }
 
     impl FakeGame {
+        fn new(bytes: Vec<u8>) -> Arc<Self> {
+            let bytes = Mutex::new(bytes);
+            Arc::new(Self { bytes, can_pause: AtomicBool::new(true), broken: AtomicU64::new(0) })
+        }
+
         fn value(&self, address: u64) -> u8 {
             let mut byte = [0];
             self.read(address, &mut byte);
@@ -908,13 +1247,17 @@ mod tests {
                 .copy_from_slice(&ability_bytes(150, 160));
             bytes[block + PEAK_ABILITY_OFFSET as usize] = 150;
         }
-        Arc::new(FakeGame { bytes: Mutex::new(bytes) })
+        FakeGame::new(bytes)
     }
 
     /// The test keeps its own handle on the game to check what changed.
     struct Shared(Arc<FakeGame>);
 
     impl Memory for Shared {
+        fn pause(&self) -> Option<Box<dyn Any>> {
+            self.0.can_pause.load(Ordering::Relaxed).then(|| Box::new(()) as Box<dyn Any>)
+        }
+
         fn data_regions(&self) -> Vec<Region> {
             self.0.data_regions()
         }
@@ -1096,7 +1439,7 @@ mod tests {
         let game = game();
         let mut bytes = std::mem::take(&mut *game.bytes.lock().unwrap());
         bytes.resize((CLAUSES - FIRST_PLAYER) as usize + MARKER_LEN + 64, 0);
-        let game = Arc::new(FakeGame { bytes: Mutex::new(bytes) });
+        let game = FakeGame::new(bytes);
         game.write(FIRST_PLAYER + contract::POINTER_OFFSET, &CONTRACT.to_le_bytes());
         game.write(CONTRACT, &contract_object(CLUB, CLAUSES, 2, 3));
         game.write(CLUB, &0x1_7000_0010u64.to_le_bytes());
@@ -1204,6 +1547,241 @@ mod tests {
         game.write(CONTRACT + 32, &50_000u32.to_le_bytes());
         assert_eq!(apply_with(&mut client, &session, &edit), Err(LiveError::Changed));
         assert!(changes_with(&mut client, &session).is_empty());
+    }
+
+    const TODAY: contract::Date = contract::Date { year: 2027, day: 200 };
+    /// A small world after the two players: contracts, clubs, teams and lists.
+    const WORLD: u64 = SECOND_PLAYER + OBJECT_LEN;
+    const WORLD_LEN: usize = 0x4000;
+    const PEOPLE: u64 = WORLD + 0x2000;
+    const OLD_TEAM: u64 = WORLD + 0x1000;
+    const NEW_TEAM: u64 = OLD_TEAM + 0x100;
+    const THIRD_TEAM: u64 = OLD_TEAM + 0x200;
+    const NEW_ID: u32 = 1191;
+
+    fn set_team(game: &FakeGame, address: u64, id: u32, players: &[u64], room: u64) {
+        let club = WORLD + 0x800 + u64::from(id) * 8 % 0x100;
+        game.write(club, &0x1_7000_0010u64.to_le_bytes());
+        let list = address + 0x800;
+        let end = list + players.len() as u64 * 8;
+        game.write(address, &team_object(id, club, 0, [list, end, list + room * 8]));
+        for (i, player) in players.iter().enumerate() {
+            let start = player - transfer::PLAYER_START_OFFSET;
+            game.write(list + i as u64 * 8, &start.to_le_bytes());
+            game.write(player - transfer::PLAYER_TEAM_OFFSET, &address.to_le_bytes());
+        }
+    }
+
+    /// The player to move, away from the others so that nothing overlaps.
+    const MOVER: u64 = PEOPLE + 0x400;
+    const TEAMMATE: u64 = PEOPLE + 0x800;
+    const RIVAL: u64 = PEOPLE + 0xc00;
+    const THIRD: u64 = PEOPLE + 0x1000;
+
+    /// The new team's list has `room` places, one of them taken.
+    fn game_with_teams(room: u64) -> Arc<FakeGame> {
+        let small = game();
+        let mut bytes = std::mem::take(&mut *small.bytes.lock().unwrap());
+        let player = bytes[..OBJECT_LEN as usize].to_vec();
+        bytes.resize((WORLD - FIRST_PLAYER) as usize + MARKER_LEN + WORLD_LEN, 0);
+        let game = FakeGame::new(bytes);
+        for (i, address) in [MOVER, TEAMMATE, RIVAL, THIRD].into_iter().enumerate() {
+            game.write(address - MARKER_LEN as u64, &player);
+            game.set(address + 20, 30 + i as u8);
+        }
+        let contract = WORLD + 0x100;
+        let mut object = contract_object(OLD_TEAM, 0, 0, 0);
+        object[8..16].copy_from_slice(&(MOVER + transfer::PLAYER_PERSON_OFFSET).to_le_bytes());
+        object[24..32].copy_from_slice(&OLD_TEAM.to_le_bytes());
+        game.write(contract, &object);
+        game.write(MOVER + contract::POINTER_OFFSET, &contract.to_le_bytes());
+        game.write(MOVER + transfer::PLAYER_PERSON_OFFSET, &0x1_7000_0020u64.to_le_bytes());
+        game.write(MOVER + transfer::PLAYER_JOINED_OFFSET, &[1, 0, 0xea, 7]);
+        set_team(&game, OLD_TEAM, 10, &[TEAMMATE, MOVER], 2);
+        set_team(&game, NEW_TEAM, NEW_ID, &[RIVAL], room);
+        set_team(&game, THIRD_TEAM, 30, &[THIRD], 3);
+        game
+    }
+
+    fn request() -> TransferRequest {
+        let address = format!("{MOVER:x}");
+        TransferRequest { key: "mover".into(), name: "Mover".into(), address, team: NEW_ID }
+    }
+
+    fn squad(client: &mut Client, team: u64) -> Vec<u64> {
+        let vtable = client.read(OLD_TEAM, MARKER_LEN).unwrap();
+        let players = read_team(client, team, &vtable).unwrap().players();
+        players.iter().map(|start| start + transfer::PLAYER_START_OFFSET).collect()
+    }
+
+    fn placement(client: &mut Client, session: &LiveSession) -> Placement {
+        let pid = client.pid().unwrap();
+        read_placement(client, session, &pid, MOVER).unwrap().0
+    }
+
+    /// Runs a transfer, then takes the player back.
+    fn moves_and_returns(game: &Arc<FakeGame>) {
+        let folder = tempfile::tempdir().unwrap();
+        let mut client = connect(game);
+        let session = session_in(&folder, &mut client);
+        let original = placement(&mut client, &session);
+        transfer_with(&mut client, &session, &request(), TODAY).unwrap();
+        assert_eq!(squad(&mut client, OLD_TEAM), [TEAMMATE]);
+        assert_eq!(squad(&mut client, NEW_TEAM), [RIVAL, MOVER]);
+        assert_eq!(squad(&mut client, THIRD_TEAM), [THIRD]);
+        let now = placement(&mut client, &session);
+        assert_eq!((now.team, now.contract_team), (NEW_TEAM, NEW_TEAM));
+        assert_eq!((now.contract_joined, now.player_joined), ([200, 0, 0xeb, 7], [200, 0, 0xeb, 7]));
+        assert_eq!(changes_with(&mut client, &session).len(), 1);
+
+        let result = restore_with(&mut client, &session, None).unwrap();
+        assert_eq!((result.restored.len(), result.failed), (1, 0));
+        assert_eq!(placement(&mut client, &session), original);
+        assert_eq!(squad(&mut client, OLD_TEAM), [TEAMMATE, MOVER]);
+        assert_eq!(squad(&mut client, NEW_TEAM), [RIVAL]);
+        assert_eq!(squad(&mut client, THIRD_TEAM), [THIRD]);
+        assert!(changes_with(&mut client, &session).is_empty());
+    }
+
+    #[test]
+    fn transfers_a_player_and_takes_the_player_back() {
+        // With room in the new team, by trading with the old one, which has
+        // two places, and by trading with the third one.
+        moves_and_returns(&game_with_teams(2));
+        moves_and_returns(&game_with_teams(1));
+        let full = game_with_teams(1);
+        set_team(&full, NEW_TEAM, NEW_ID, &[RIVAL, SECOND_PLAYER], 2);
+        let folder = tempfile::tempdir().unwrap();
+        let mut client = connect(&full);
+        let session = session_in(&folder, &mut client);
+        transfer_with(&mut client, &session, &request(), TODAY).unwrap();
+        assert_eq!(squad(&mut client, NEW_TEAM), [RIVAL, SECOND_PLAYER, MOVER]);
+        assert_eq!(squad(&mut client, THIRD_TEAM), [THIRD]);
+    }
+
+    /// The error of a transfer that must leave the game and the log alone.
+    fn refused(game: &Arc<FakeGame>) -> LiveError {
+        let folder = tempfile::tempdir().unwrap();
+        let mut client = connect(game);
+        let session = session_in(&folder, &mut client);
+        let before = game.bytes.lock().unwrap().clone();
+        let error = transfer_with(&mut client, &session, &request(), TODAY).unwrap_err();
+        assert!(*game.bytes.lock().unwrap() == before, "the game was changed");
+        assert!(session.log().unwrap().changes.is_empty());
+        error
+    }
+
+    #[test]
+    fn refuses_transfers_it_cannot_make() {
+        let free = game_with_teams(2);
+        free.write(MOVER + contract::POINTER_OFFSET, &[0; 8]);
+        assert_eq!(refused(&free), LiveError::NoContract);
+
+        let loaned = game_with_teams(2);
+        loaned.write(MOVER - transfer::PLAYER_TEAM_OFFSET, &THIRD_TEAM.to_le_bytes());
+        assert_eq!(refused(&loaned), LiveError::OnLoan);
+
+        let other_gender = game_with_teams(2);
+        other_gender.set(RIVAL + transfer::PLAYER_FLAGS_OFFSET, transfer::FEMALE_FLAG);
+        assert_eq!(refused(&other_gender), LiveError::OtherGender);
+
+        let unknown = game_with_teams(2);
+        unknown.write(NEW_TEAM + transfer::TEAM_ID_OFFSET as u64, &[1, 1, 1, 1]);
+        assert_eq!(refused(&unknown), LiveError::ClubNotFound);
+
+        let same = game_with_teams(2);
+        let club = read_u64_at(&same, OLD_TEAM + 48);
+        same.write(NEW_TEAM + 48, &club.to_le_bytes());
+        assert_eq!(refused(&same), LiveError::SameClub);
+
+        let running = game_with_teams(2);
+        running.can_pause.store(false, Ordering::Relaxed);
+        assert_eq!(refused(&running), LiveError::CannotPause);
+    }
+
+    #[test]
+    fn refuses_a_transfer_without_room_anywhere() {
+        let full = game_with_teams(1);
+        set_team(&full, NEW_TEAM, NEW_ID, &[RIVAL, SECOND_PLAYER], 2);
+        // A team no player points back to may be memory the game gave up.
+        full.write(THIRD - transfer::PLAYER_TEAM_OFFSET, &[0; 8]);
+        assert_eq!(refused(&full), LiveError::NoRoom);
+    }
+
+    #[test]
+    fn undoes_a_transfer_that_fails_halfway() {
+        let game = game_with_teams(2);
+        game.broken.store(MOVER + transfer::PLAYER_JOINED_OFFSET, Ordering::Relaxed);
+        assert_eq!(refused(&game), LiveError::Changed);
+    }
+
+    #[test]
+    fn does_not_take_back_a_player_the_game_moved_again() {
+        let (game, folder) = (game_with_teams(2), tempfile::tempdir().unwrap());
+        let mut client = connect(&game);
+        let session = session_in(&folder, &mut client);
+        transfer_with(&mut client, &session, &request(), TODAY).unwrap();
+        game.write(MOVER - transfer::PLAYER_TEAM_OFFSET, &THIRD_TEAM.to_le_bytes());
+        let result = restore_with(&mut client, &session, None).unwrap();
+        assert_eq!((result.restored.len(), result.failed), (0, 1));
+        assert_eq!(changes_with(&mut client, &session).len(), 1);
+    }
+
+    /// Plans transfers in the running game without changing it, and reports
+    /// how each would find room:
+    /// FM27_SAVE=/path/save.fm cargo test plans_transfers -- --ignored --nocapture
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "needs FM27 open and a save in FM27_SAVE"]
+    fn plans_transfers_in_the_running_game() {
+        let save = std::env::var("FM27_SAVE").unwrap();
+        let database = fm_save::read_database(std::path::Path::new(&save)).unwrap();
+        let today = database.today.unwrap();
+        let today = contract::Date { year: today.year, day: today.day };
+        let block = |p: &fm_save::Player| [p.positions.as_slice(), &p.attributes].concat();
+        let men = |p: &&fm_save::Player| p.gender == Some(fm_save::Gender::Male);
+        let players: Vec<_> = database.players.iter().filter(men).collect();
+        let blocks: Vec<Vec<u8>> =
+            players.iter().step_by(players.len() / 40).map(|p| block(p)).collect();
+        let teams: Vec<&(u32, String)> = ["Freiburg", "Benfica", "Arsenal", "Real Madrid"]
+            .iter()
+            .filter_map(|name| {
+                database.clubs.iter().filter(|(_, club)| club.contains(name)).max_by_key(|(id, _)| {
+                    let squad = players.iter().filter(|p| p.club_id == *id);
+                    squad.map(|p| u32::from(p.current_ability)).sum::<u32>()
+                })
+            })
+            .collect();
+        let mut client = Client::connect().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let session = LiveSession::with_log(folder.path().join("log.json"));
+        let mut chosen: Vec<_> = players.iter().filter(|p| p.contract_end.is_some()).collect();
+        chosen.sort_by_key(|p| std::cmp::Reverse(p.current_ability));
+        for (i, player) in chosen.iter().step_by(97).take(12).enumerate() {
+            let (id, club) = teams[i % teams.len()];
+            let started = std::time::Instant::now();
+            let found = locate_with(&mut client, &session, "probe", &block(player), &blocks);
+            let Ok(found) = found else {
+                println!("{}: not found", player.name);
+                continue;
+            };
+            let pid = client.pid().unwrap();
+            let address = parse_address(&found.address).unwrap();
+            let plan = prepare_transfer(&mut client, &session, &pid, address, *id, today)
+                .and_then(|(_, target)| {
+                    let (_, from, _) = read_placement(&mut client, &session, &pid, address)?;
+                    let to = read_team(&mut client, target.team, &from.vtable)?;
+                    let room = transfer::room_without_donor(&from, &to);
+                    let donor = match room {
+                        Some(_) => None,
+                        None => Some(find_donor(&mut client, &from, &to)?.address),
+                    };
+                    let writes =
+                        transfer_writes(&mut client, &session, &pid, address, &target, donor)?;
+                    Ok((from.count(), to.count(), to.room(), room, writes.len()))
+                });
+            println!("{} ({:?}) -> {club}: {plan:?} in {:?}", player.name, player.club, started.elapsed());
+        }
     }
 
     /// Reads a player's contract from the running game, without changing it:

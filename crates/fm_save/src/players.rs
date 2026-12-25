@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-use crate::clubs::club_names;
+use crate::clubs::read_clubs;
 use crate::{Index, SaveError};
 
 pub const POSITION_COUNT: usize = 15;
@@ -107,6 +107,10 @@ pub struct Database {
     pub players: Vec<Player>,
     /// Euros per pound. The game keeps money in pounds.
     pub euro_rate: Option<f32>,
+    /// Every club's own id and name, without its reserve and youth teams.
+    pub clubs: Vec<(u32, String)>,
+    /// The newest club arrival, which stands in for the game's date.
+    pub today: Option<GameDate>,
 }
 
 /// Reads the player database without changing the save.
@@ -137,7 +141,9 @@ pub(crate) fn parse_database(db: &[u8]) -> Database {
     let tables = name_tables(db);
     let blocks = find_blocks(db);
     let euro_rate = find_euro_rate(db);
-    let reference = Reference { tables, euro_rate, clubs: club_names(db) };
+    let found = read_clubs(db);
+    let clubs = found.main.iter().map(|id| (*id, found.names[id].clone())).collect();
+    let reference = Reference { tables, euro_rate, clubs: found.names };
     let mut players: Vec<Player> = blocks
         .iter()
         .enumerate()
@@ -146,8 +152,9 @@ pub(crate) fn parse_database(db: &[u8]) -> Database {
             read_player(db, block, limit, &reference)
         })
         .collect();
-    set_ages(&mut players);
-    Database { players, euro_rate }
+    let today = players.iter().filter_map(|player| player.joined).max();
+    set_ages(&mut players, today);
+    Database { players, euro_rate, clubs, today }
 }
 
 struct Reference {
@@ -170,8 +177,8 @@ fn age_on(birth: GameDate, today: GameDate) -> u16 {
 
 /// The save has no easy date to read, so the newest club arrival stands in for
 /// today: during a season someone has almost always joined a club recently.
-fn set_ages(players: &mut [Player]) {
-    let Some(today) = players.iter().filter_map(|player| player.joined).max() else {
+fn set_ages(players: &mut [Player], today: Option<GameDate>) {
+    let Some(today) = today else {
         return;
     };
     for player in players {

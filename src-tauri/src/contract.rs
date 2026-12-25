@@ -7,15 +7,17 @@ use serde::{Deserialize, Serialize};
 pub const POINTER_OFFSET: u64 = 480;
 pub const LEN: usize = 200;
 pub const VTABLE_LEN: usize = 8;
-/// Pointers to the person and the club, objects with a vtable of their own.
+/// Pointers to the person and to the main team of the club, objects with a
+/// vtable of their own. The team is stored twice.
 const PERSON_OFFSET: usize = 8;
-const CLUB_OFFSET: usize = 16;
+pub const CLUB_OFFSET: usize = 16;
+pub const SECOND_CLUB_OFFSET: u64 = 24;
 const WAGE_OFFSET: usize = 32;
 /// When the contract was signed, as the game's contract screen shows it.
 const START_OFFSET: usize = 68;
 const END_OFFSET: usize = 72;
 /// When the player joined the club.
-const JOINED_OFFSET: usize = 76;
+pub const JOINED_OFFSET: usize = 76;
 /// Squad status, as the squad screen shows it. The bytes after it hold other
 /// statuses that often differ, and stay as they are.
 const STATUS_OFFSET: usize = 84;
@@ -26,6 +28,7 @@ const CLAUSES_OFFSET: usize = 104;
 pub const CLAUSE_LEN: usize = 8;
 /// Guards against reading a huge list from a damaged pointer.
 pub const MAX_CLAUSES: usize = 64;
+pub const DATE_LEN: usize = 4;
 const FIRST_YEAR: u16 = 1900;
 const LAST_YEAR: u16 = 2100;
 const DAYS_IN_YEAR: u16 = 366;
@@ -52,6 +55,11 @@ impl Date {
 
     fn is_valid(self) -> bool {
         (1..=DAYS_IN_YEAR).contains(&self.day) && self.year > FIRST_YEAR && self.year <= LAST_YEAR
+    }
+
+    /// This date, with the bits the game keeps above the day of another one.
+    pub fn over(self, raw: [u8; DATE_LEN]) -> [u8; DATE_LEN] {
+        self.bytes(u16::from_le_bytes([raw[0], raw[1]]) & !DAY_BITS)
     }
 
     fn bytes(self, high_bits: u16) -> [u8; 4] {
