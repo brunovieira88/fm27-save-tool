@@ -19,6 +19,7 @@ Conclusões obtidas a analisar só dados do save (build 27.0.0+2486695).
 - Cabeçalho da pessoa: `u32 nome, 0, u32 apelido, 0, u32 nome comum, 0, u32 tamanho, nome completo, u16 dia do ano, u16 ano`.
 - Relativamente ao início das posições: `u16 capacidade atual` em -24 e `u16 potencial` em -22.
 - Depois vêm 15 bytes de posições (1 a 20) e 54 bytes de atributos na escala 5 a 100.
+- Fim do registo de cada pessoa: `u32 flags, u32, u32 id, u32 uid, u32 uid`, e a pessoa seguinte começa logo depois. O `id` sobe de um em um; o da pessoa anterior está 43 bytes antes das posições. O bit `0x10` do segundo byte das flags marca as mulheres: 127 909 jogadores do save do Freiburg comparados com o jogo, sem diferenças.
 
 ## Memória do jogo
 
@@ -31,7 +32,7 @@ A ficha do jogador não mostra logo o valor escrito em memória: no teste feito 
 
 O objeto do jogador tem em +480 (contado do início das posições) um ponteiro para o contrato: um objeto de 200 bytes, seguido de outros iguais num bloco contínuo. Confirmado com as capturas do Sudakov, Pavlidis, Prestianni, Rui Araki e Guilherme Gaspar.
 
-- +8 pessoa e +16 clube: ponteiros para objetos com vtable (o id do clube fica em +8 desse objeto). O clube pode não ser o do save: equipas B, empréstimos e transferências.
+- +8 pessoa e +16 clube: ponteiros para objetos com vtable (o id do clube fica em +8 desse objeto). O clube pode não ser o do save: equipas B, empréstimos e transferências. O "clube" é a equipa principal (`TEAM`), repetida em +24.
 - +32 `u32` salário semanal em libras.
 - +68 data de início do contrato, +72 data de fim, +76 data de entrada no clube. O dia usa os 9 bits de baixo do `u16`; os bits de cima têm outro uso e mantêm-se. `02 00 6c 07` em +72 é um contrato sem data de fim.
 - +84 estatuto no plantel, o que o ecrã do plantel mostra. Os bytes +85 e +86 guardam outros estatutos, muitas vezes diferentes (os titulares têm 3 em +84 e 4 em +86).
@@ -87,6 +88,16 @@ O objeto do jogador tem em +480 (contado do início das posições) um ponteiro 
 Os tipos 0 a 16 seguem a ordem das listas de cláusulas do ficheiro de línguas (`languages.fmf`, `english.ltc` e `portuguese.ltc`): Cláusula de Rescisão, Dispensa por Despromoção, Dispensa por Falhar Promoção, Aumento Salarial Anual, ... e, mais à frente, Rescisão a Qualquer Momento, Comissão de Venda, Lucro de Comissão de Venda, Prémio de Golo, Extensão de 1 Ano, Igualdade Com o Mais Bem Pago, Aumento e Redução na Divisão de Topo e Rescisão (Clubes Estrangeiros). Os confirmados (3, 10, 13, 15, 16) e o uso do valor e do parâmetro em todos os contratos (por exemplo, o 8 só usa uma percentagem e o 12 nenhum dos dois) batem com esta ordem. O 6 não aparece nas listas; o 7 (Rescisão a Qualquer Momento) e o 9 (Lucro de Comissão de Venda) quase não se usam.
 
 Por identificar: o código do Guarda-redes de Taças Internacionais, os tipos de contrato 2 e 4, as cláusulas 17 e 18 (valores em libras, provavelmente outras cláusulas de rescisão), 19, 22 (só parâmetro, quase sempre 1), 25 a 31 e o prémio 41, e onde ficam os prémios de lealdade e os prémios por distinções (GOAL50, Melhor Futebolista do Ano), que não estão nesta lista.
+
+## Equipas na memória
+
+Nomes das classes tirados da RTTI do executável de Windows. Offsets do jogador contados do início das posições.
+
+- O jogador (`ACTUAL_PLAYER`, 968 bytes) começa em -336. Em -32 tem a equipa (`TEAM`), em +264 uma cópia da data de entrada no clube, em +312 a pessoa e em +337 as flags (`0x10` = mulher).
+- Quem também é treinador (`ACTUAL_PLAYER_AND_NON_PLAYER`) tem a pessoa e o contrato noutro sítio.
+- `TEAM`, 184 bytes: +8 id (o mesmo do clube no save), +48 `CLUB`, +56, +64 e +72 lista de jogadores (início, fim, capacidade; ponteiros para o início do jogador), +136 e +144 parecem ser capitão e vice-capitão, +176 tipo (0 é a equipa principal).
+- Cada jogador está na lista da sua equipa e em mais nenhuma. Os emprestados podem estar em duas, e o contrato aponta para outro clube.
+- 9 em cada 10 listas estão cheias. O editor não pede memória ao jogo: troca a lista com a de outra equipa que tenha espaço.
 
 ## Capacidade recomendada
 

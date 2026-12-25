@@ -3,10 +3,11 @@
 mod contract;
 mod live;
 mod nations;
+mod transfer;
 mod undo;
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ use fm_save::{
     GameDate, Gender, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
     STAT_WAGE,
 };
-use live::{LiveChange, LiveEdit, LiveError, LivePlayer, LiveSession, RestoreResult};
+use live::{LiveChange, LiveEdit, LiveError, LivePlayer, LiveSession, RestoreResult, TransferRequest};
 use nations::nation_name;
 use serde::{Deserialize, Serialize};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -234,6 +235,8 @@ struct PlayerView {
     personality: Vec<u8>,
     value_euros: Option<u32>,
     not_for_sale: bool,
+    /// Unknown for a few players, who are then offered every club.
+    female: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -269,6 +272,7 @@ impl From<&Player> for PlayerView {
             personality: player.personality.to_vec(),
             value_euros: player.value_euros,
             not_for_sale: player.not_for_sale,
+            female: player.gender.map(|gender| gender == Gender::Female),
         }
     }
 }
@@ -283,6 +287,16 @@ struct LoadedPlayers {
     club_keys: HashSet<String>,
     /// Euros per pound, for money the game keeps in pounds.
     euro_rate: Option<f32>,
+    destinations: Vec<Destination>,
+    today: Option<GameDate>,
+}
+
+/// A club a player can be transferred to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct Destination {
+    team: u32,
+    name: String,
+    female: bool,
 }
 
 struct PlayerEntry {
@@ -324,9 +338,56 @@ fn search_text(player: &Player) -> String {
 fn load_from_save(path: String) -> Result<LoadedPlayers, SaveError> {
     let modified = modified_ms(Path::new(&path));
     let database = read_database(Path::new(&path))?;
+    let destinations = destinations(&database.clubs, &database.players);
     let mut loaded = prepare(path, modified, database.players);
     loaded.euro_rate = database.euro_rate;
+    loaded.destinations = destinations;
+    loaded.today = database.today;
     Ok(loaded)
+}
+
+/// Clubs with players, whose gender and usual nationality their players tell.
+/// Clubs that share a name get the nationality, and then the id, to tell them
+/// apart.
+fn destinations(clubs: &[(u32, String)], players: &[Player]) -> Vec<Destination> {
+    let mut squads: HashMap<u32, Vec<&Player>> = HashMap::new();
+    for player in players {
+        squads.entry(player.club_id).or_default().push(player);
+    }
+    let mut found: Vec<(Destination, &'static str)> = clubs
+        .iter()
+        .filter_map(|(team, name)| {
+            let squad = squads.get(team)?;
+            let women = squad.iter().filter(|p| p.gender == Some(Gender::Female)).count();
+            let mut nations: HashMap<u16, usize> = HashMap::new();
+            squad.iter().for_each(|p| *nations.entry(p.nation_id).or_default() += 1);
+            let nation = nations.into_iter().max_by_key(|&(id, count)| (count, id))?.0;
+            let club = Destination { team: *team, name: name.clone(), female: women * 2 > squad.len() };
+            Some((club, nation_name(nation).unwrap_or_default()))
+        })
+        .collect();
+    tell_apart(&mut found, |_, nation| (!nation.is_empty()).then(|| nation.to_string()));
+    tell_apart(&mut found, |club, _| Some(club.team.to_string()));
+    let mut found: Vec<Destination> = found.into_iter().map(|(club, _)| club).collect();
+    found.sort_by_cached_key(|club| fold(&club.name));
+    found
+}
+
+fn tell_apart(
+    clubs: &mut [(Destination, &'static str)],
+    detail: impl Fn(&Destination, &str) -> Option<String>,
+) {
+    let mut seen: HashMap<(String, bool), usize> = HashMap::new();
+    for (club, _) in clubs.iter() {
+        *seen.entry((club.name.clone(), club.female)).or_default() += 1;
+    }
+    for (club, nation) in clubs {
+        if seen[&(club.name.clone(), club.female)] > 1 {
+            if let Some(detail) = detail(club, nation) {
+                club.name = format!("{} ({detail})", club.name);
+            }
+        }
+    }
 }
 
 fn prepare(path: String, modified: u64, players: Vec<Player>) -> LoadedPlayers {
@@ -343,7 +404,17 @@ fn prepare(path: String, modified: u64, players: Vec<Player>) -> LoadedPlayers {
         .collect();
     players.sort_by_key(|entry| std::cmp::Reverse(entry.player.current_ability));
     let clubs = clubs.into_iter().collect();
-    LoadedPlayers { path, modified, players, model, clubs, club_keys, euro_rate: None }
+    LoadedPlayers {
+        path,
+        modified,
+        players,
+        model,
+        clubs,
+        club_keys,
+        euro_rate: None,
+        destinations: Vec::new(),
+        today: None,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -510,6 +581,8 @@ struct LiveStatus {
     outdated: bool,
     game_running: bool,
     supported: bool,
+    /// Transfers need the game to stop for a moment, which only works on Windows.
+    transfers: bool,
 }
 
 #[tauri::command]
@@ -521,6 +594,7 @@ async fn live_status() -> Result<LiveStatus, ApiError> {
             outdated: connection == Err(LiveError::Outdated),
             game_running: game_is_running(),
             supported: cfg!(any(target_os = "macos", windows)),
+            transfers: cfg!(windows),
         }
     })
     .await
@@ -579,6 +653,25 @@ async fn live_apply(edit: LiveEdit, session: State<'_, Arc<LiveSession>>) -> Res
     spawn_blocking(move || live::apply(&session, &edit).map_err(ApiError::from))
         .await
         .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_transfer(
+    request: TransferRequest,
+    store: State<'_, PlayerStore>,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<(), ApiError> {
+    let today = store.current().and_then(|loaded| loaded.today).ok_or(LiveError::NotFound)?;
+    let today = contract::Date { year: today.year, day: today.day };
+    let session = Arc::clone(&session);
+    spawn_blocking(move || live::transfer(&session, &request, today).map_err(ApiError::from))
+        .await
+        .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+fn list_destinations(store: State<'_, PlayerStore>) -> Vec<Destination> {
+    store.current().map_or_else(Vec::new, |loaded| loaded.destinations.clone())
 }
 
 #[tauri::command]
@@ -678,10 +771,12 @@ fn main() {
             load_players,
             search_players,
             list_clubs,
+            list_destinations,
             live_status,
             live_start,
             live_locate,
             live_apply,
+            live_transfer,
             live_changes,
             live_restore,
             recommend_ability
@@ -816,6 +911,30 @@ mod tests {
         assert_eq!(search(&loaded(), &partial).total, 3);
         let unknown = SearchRequest { club: "benfica".into(), ..request("") };
         assert_eq!(search(&loaded(), &unknown).total, 0);
+    }
+
+    #[test]
+    fn tells_clubs_with_the_same_name_apart() {
+        let in_club = |club_id, nation_id, gender| {
+            let mut player = sample("Player", 100, 50, 3);
+            (player.club_id, player.nation_id, player.gender) = (club_id, nation_id, Some(gender));
+            player
+        };
+        let players = [
+            in_club(1, 162, Gender::Male),
+            in_club(2, 187, Gender::Male),
+            in_club(3, 162, Gender::Female),
+            in_club(4, 187, Gender::Male),
+        ];
+        let clubs = [1, 2, 3, 4, 5].map(|id| (id, "Nacional".to_string()));
+        let found = destinations(&clubs, &players);
+        let names: Vec<_> = found.iter().map(|c| (c.team, c.name.as_str(), c.female)).collect();
+        assert_eq!(names, [
+            (3, "Nacional", true),
+            (2, "Nacional (Argentina) (2)", false),
+            (4, "Nacional (Argentina) (4)", false),
+            (1, "Nacional (Portugal)", false),
+        ]);
     }
 
     #[test]

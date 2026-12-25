@@ -8,12 +8,14 @@ pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Handles one line and returns the reply:
 /// `PING`, `FIND <hex> <tolerance>`, `READ <address> <len>`,
+/// `ALL <marker hex>` with every address, only asked on Windows so far,
 /// `NEAR <marker hex> <hex> <tolerance>`, `WRITE <address> <expected hex> <new hex>`.
 pub fn handle(memory: &impl Memory, line: &str) -> String {
     let parts: Vec<&str> = line.split_whitespace().collect();
     let reply = match parts.as_slice() {
         ["PING"] => Some(format!("OK {} {PROTOCOL_VERSION}", memory.pid())),
         ["FIND", pattern, tolerance] => find(memory, pattern, tolerance),
+        ["ALL", marker] => all(memory, marker),
         ["NEAR", marker, pattern, tolerance] => near(memory, marker, pattern, tolerance),
         ["READ", address, len] => read(memory, address, len),
         ["WRITE", address, expected, new] => write(memory, address, expected, new),
@@ -29,6 +31,13 @@ fn find(memory: &impl Memory, pattern: &str, tolerance: &str) -> Option<String> 
     pattern.fill(0);
     let shown: Vec<String> = found.iter().take(MAX_RESULTS).map(|a| format!("{a:x}")).collect();
     Some(format!("FOUND {} {}", found.len(), shown.join(" ")).trim_end().to_string())
+}
+
+fn all(memory: &impl Memory, marker: &str) -> Option<String> {
+    let marker = hex::decode(marker)?;
+    let found = scan::find(memory, &marker, 0);
+    let shown: Vec<String> = found.iter().map(|a| format!("{a:x}")).collect();
+    Some(format!("ALL {} {}", found.len(), shown.join(" ")).trim_end().to_string())
 }
 
 fn near(memory: &impl Memory, marker: &str, pattern: &str, tolerance: &str) -> Option<String> {

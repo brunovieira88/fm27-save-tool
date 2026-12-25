@@ -9,6 +9,12 @@ const TEXT = {
     liveWaiting: "A abrir o FM27…",
     liveOn: "Editor ligado",
     edit: "Editar",
+    transfer: "Transferir",
+    transferTo: "Clube de destino",
+    transferRoute: (from, to) => `${from} → ${to ?? "…"}`,
+    transferHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. O contrato mantém-se e podes editá-lo depois.",
+    transferring: "A transferir…",
+    transferred: (club) => `Transferido para ${club}. Avança um dia para o veres no jogo.`,
     apply: "Aplicar no jogo",
     applying: "A aplicar…",
     applied: "Alterações aplicadas. Avança um dia para as veres no jogo.",
@@ -126,6 +132,13 @@ const TEXT = {
       live_game_open: "Fecha o FM27 para o abrir com o editor.",
       live_not_installed: "Não foi possível encontrar o FM27 ou o módulo do editor.",
       live_undo_failed: "Não foi possível guardar os valores originais. Nada foi alterado.",
+      live_no_contract: "Só é possível transferir jogadores com contrato. Nada foi alterado.",
+      live_on_loan: "Este jogador está emprestado. Nada foi alterado.",
+      live_other_gender: "Esse clube não é do mesmo género do jogador. Nada foi alterado.",
+      live_same_club: "O jogador já está nesse clube.",
+      live_club_not_found: "Clube não encontrado no jogo. Confirma se a carreira aberta é a deste save.",
+      live_no_room: "Não há espaço no plantel desse clube. Nada foi alterado.",
+      live_cannot_pause: "Não foi possível parar o jogo para transferir. Nada foi alterado.",
       not_a_save: "Este ficheiro não é um save do FM27.",
       unknown_format: "Formato de save desconhecido.",
       corrupted: "Save danificado. Grava de novo no jogo.",
@@ -144,6 +157,12 @@ const TEXT = {
     liveWaiting: "Opening FM27…",
     liveOn: "Editor connected",
     edit: "Edit",
+    transfer: "Transfer",
+    transferTo: "New club",
+    transferRoute: (from, to) => `${from} → ${to ?? "…"}`,
+    transferHint: "Save a copy of the career first and leave the game on one screen, without advancing days. The contract stays and can be edited afterwards.",
+    transferring: "Transferring…",
+    transferred: (club) => `Transferred to ${club}. Advance one day to see it in the game.`,
     apply: "Apply in game",
     applying: "Applying…",
     applied: "Changes applied. Advance one day to see them in the game.",
@@ -261,6 +280,13 @@ const TEXT = {
       live_game_open: "Close FM27 to open it with the editor.",
       live_not_installed: "FM27 or the editor module could not be found.",
       live_undo_failed: "The original values could not be stored. Nothing was changed.",
+      live_no_contract: "Only players with a contract can be transferred. Nothing was changed.",
+      live_on_loan: "This player is on loan. Nothing was changed.",
+      live_other_gender: "That club is not of the player's gender. Nothing was changed.",
+      live_same_club: "The player is already at that club.",
+      live_club_not_found: "Club not found in the game. Check that the open career is the one in this save.",
+      live_no_room: "There is no room in that club's squad. Nothing was changed.",
+      live_cannot_pause: "The game could not be stopped for the transfer. Nothing was changed.",
       not_a_save: "This file is not an FM27 save.",
       unknown_format: "Unknown save format.",
       corrupted: "Damaged save. Save again in the game.",
@@ -355,11 +381,15 @@ let searchFrame = 0;
 let searchTurn = 0;
 let shownPlayers = 0;
 let clubs = [];
+let destinations = [];
+let transfersSupported = false;
 let liveConnected = false;
 let liveSupported = null;
 let changes = new Map();
 let currentPlayer = null;
 let editing = null;
+// Clubs before a transfer made here, to show again when it is undone.
+const originalClubs = new Map();
 let recommendFrame = 0;
 let recommendTurn = 0;
 let gender = DEFAULT_GENDER;
@@ -462,6 +492,9 @@ function playerTitle(player) {
     const actions = make("div", undefined, "title-actions");
     const change = changes.get(playerKey(player));
     if (change) actions.append(titleButton(text.restoreOne, () => restore(change.address).catch(fail)));
+    if (transfersSupported && !player.freeAgent) {
+      actions.append(titleButton(text.transfer, () => openTransfer(player)));
+    }
     actions.append(titleButton(text.edit, () => openEditor(player).catch(fail)));
     title.append(actions);
   }
@@ -752,6 +785,7 @@ function editedAttributes() {
 }
 
 function editIsValid() {
+  if (!editing.shown) return false;
   const { shown, positions: ratings, current, potential } = editing;
   return shown.every((value) => value !== null)
     && ratings.every((value) => value !== null)
@@ -913,6 +947,87 @@ async function applyEdit() {
   notify(text.applied);
 }
 
+function clubSuggestions(names, typed) {
+  const wanted = plainText(typed.trim());
+  if (!wanted) return [];
+  const matches = names.filter((name) => plainText(name).includes(wanted));
+  // Names that start with what was typed come first.
+  const rank = (name) => (plainText(name).startsWith(wanted) ? 0 : 1);
+  return matches.sort((a, b) => rank(a) - rank(b)).slice(0, MAX_CLUB_SUGGESTIONS);
+}
+
+function closeTransfer(player) {
+  editing = null;
+  notify(null);
+  showPlayer(player);
+}
+
+function openTransfer(player) {
+  // Keeps a new search from replacing the form, like an open editor does.
+  editing = { player };
+  notify(null);
+  const available = destinations.filter((club) => player.female === null || club.female === player.female);
+  const from = clubText(player) ?? "–";
+  const route = make("p", text.transferRoute(from), "meta");
+  const list = make("datalist");
+  list.id = "transfer-clubs";
+  const input = make("input", undefined, "transfer-club");
+  input.type = "search";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.placeholder = text.transferTo;
+  input.setAttribute("aria-label", text.transferTo);
+  input.setAttribute("list", list.id);
+  const apply = make("button", text.transfer, "primary");
+  apply.type = "button";
+  apply.disabled = true;
+  const cancel = make("button", text.cancel, "link");
+  cancel.type = "button";
+  cancel.addEventListener("click", () => closeTransfer(player));
+
+  let chosen = null;
+  input.addEventListener("input", () => {
+    const names = available.map((club) => club.name);
+    list.replaceChildren(...clubSuggestions(names, input.value).map((name) => new Option("", name)));
+    const typed = plainText(input.value.trim());
+    chosen = available.find((club) => plainText(club.name) === typed) ?? null;
+    route.textContent = text.transferRoute(from, chosen?.name);
+    apply.disabled = chosen === null;
+  });
+  apply.addEventListener("click", async () => {
+    const club = chosen;
+    const controls = [input, apply, cancel];
+    controls.forEach((control) => { control.disabled = true; });
+    apply.textContent = text.transferring;
+    try {
+      await transferPlayer(player, club);
+    } catch (error) {
+      controls.forEach((control) => { control.disabled = false; });
+      apply.textContent = text.transfer;
+      fail(error);
+    }
+  });
+
+  const actions = make("div", undefined, "edit-actions");
+  actions.append(apply, cancel);
+  el("detail").replaceChildren(make("h1", player.name), route, input, list, make("p", text.transferHint, "meta"), actions);
+  el("detail").scrollTop = 0;
+  input.focus();
+}
+
+async function transferPlayer(player, club) {
+  notify(text.locating);
+  const key = playerKey(player);
+  const live = await invoke("live_locate", { key, positions: player.positions, attributes: player.attributes });
+  notify(text.transferring);
+  await invoke("live_transfer", { request: { key, name: player.name, address: live.address, team: club.team } });
+  originalClubs.set(key, originalClubs.get(key) ?? player.club);
+  player.club = club.name;
+  await refreshChanges();
+  if (editing?.player === player) closeTransfer(player);
+  notify(text.transferred(club.name));
+}
+
 function showChanges() {
   el("undo-all").textContent = text.restoreAll(changes.size);
   el("undo-all").hidden = changes.size === 0;
@@ -925,6 +1040,12 @@ async function refreshChanges() {
 }
 
 function showRestored(restored) {
+  for (const { key } of restored) {
+    if (currentPlayer && key === playerKey(currentPlayer) && originalClubs.has(key)) {
+      currentPlayer.club = originalClubs.get(key);
+    }
+    originalClubs.delete(key);
+  }
   const shown = currentPlayer && restored.find((item) => item.key === playerKey(currentPlayer));
   if (shown) {
     currentPlayer.positions = shown.positions;
@@ -960,6 +1081,7 @@ async function checkLive() {
   const status = await invoke("live_status");
   if (status.supported !== liveSupported) {
     liveSupported = status.supported;
+    transfersSupported = status.transfers;
     showLive();
   }
   if (status.outdated) fail({ code: "live_outdated" });
@@ -1305,6 +1427,7 @@ async function openSave(next) {
   el("detail").replaceChildren(make("p", text.loading, "meta"));
   await invoke("load_players", { path: save.path });
   clubs = await invoke("list_clubs");
+  destinations = await invoke("list_destinations");
   await search();
 }
 

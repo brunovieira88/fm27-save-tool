@@ -137,21 +137,30 @@ fn rising_chain(ids: &[u32]) -> Vec<usize> {
     chain
 }
 
-/// Reserve and youth teams share their club's name.
-pub(crate) fn club_names(db: &[u8]) -> HashMap<u32, String> {
+#[derive(Debug, Default)]
+pub(crate) struct Clubs {
+    /// Reserve and youth teams share their club's name.
+    pub names: HashMap<u32, String>,
+    /// The ids that belong to a club itself, not to its other teams.
+    pub main: Vec<u32>,
+}
+
+pub(crate) fn read_clubs(db: &[u8]) -> Clubs {
     let records = club_records(db);
     let candidates = id_candidates(db, &records);
     let ids: Vec<u32> = candidates.iter().map(|candidate| candidate.id).collect();
     let mut names = HashMap::new();
+    let mut main = Vec::new();
     for item in rising_chain(&ids) {
         let candidate = &candidates[item];
         let name = &records[candidate.record].name;
         names.insert(candidate.id, name.clone());
+        main.push(candidate.id);
         for &team in &candidate.teams {
             names.entry(team).or_insert_with(|| name.clone());
         }
     }
-    names
+    Clubs { names, main }
 }
 
 #[cfg(test)]
@@ -185,7 +194,8 @@ mod tests {
         db.extend(club(0x1000, ("Lyngby Boldklub", "Lyngby"), 2, 1, 30753, &[57362]));
         db.extend(club(0x1000, ("Harbour View FC", "Harbour View"), 3, 0, 30800, &[]));
         db.extend([0; 64]);
-        let names = club_names(&db);
+        let Clubs { names, main } = read_clubs(&db);
+        assert_eq!(main, [700, 1191, 30753, 30800]);
         assert_eq!(names.get(&700).map(String::as_str), Some("Partizan"));
         assert_eq!(names.get(&1191).map(String::as_str), Some("Benfica"));
         assert_eq!(names.get(&32051).map(String::as_str), Some("Benfica"));
