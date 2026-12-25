@@ -52,6 +52,13 @@ const CONTRACT_MARKER: &[u8] = &[0xff; 8];
 const CONTRACT_CLUB_OFFSET: usize = 47;
 const CONTRACT_WAGE_OFFSET: usize = 55;
 const MAX_WAGE: u32 = 20_000_000;
+/// Every person's record ends with `u32 flags, u32, u32 id, u32 uid, u32 uid`,
+/// and the next person's record starts right after. Ids count up by one, so
+/// the id before a block tells which one closes the player's own record.
+const PREVIOUS_ID_OFFSET: usize = 43;
+/// Counted back from the id.
+const GENDER_FLAG_OFFSET: usize = 7;
+const FEMALE_FLAG: u8 = 0x10;
 const DAYS_IN_YEAR: u16 = 366;
 const FIRST_YEAR: u16 = 1900;
 const LAST_YEAR: u16 = 2100;
@@ -63,12 +70,20 @@ pub struct GameDate {
     pub day: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gender {
+    Male,
+    Female,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Player {
     pub name: String,
     pub birth_year: u16,
     pub birth_date: GameDate,
     pub age: u16,
+    /// Missing for the few records whose end could not be found.
+    pub gender: Option<Gender>,
     pub height_cm: u16,
     pub nation_id: u16,
     pub club_id: u32,
@@ -385,6 +400,29 @@ fn value_in_euros(raw_value: u32, euro_rate: Option<f32>) -> Option<u32> {
     euro_rate.map(|rate| (f64::from(raw_value) * f64::from(rate)).round() as u32)
 }
 
+/// The same unique id is stored twice after a person's id.
+fn has_person_id(db: &[u8], pos: usize) -> bool {
+    matches!((read_u32(db, pos + 4), read_u32(db, pos + 8)), (Some(a), Some(b)) if a == b && a != 0)
+}
+
+fn read_gender(db: &[u8], block: usize, end: usize) -> Option<Gender> {
+    let previous = block.checked_sub(PREVIOUS_ID_OFFSET)?;
+    if !has_person_id(db, previous) {
+        return None;
+    }
+    let id = read_u32(db, previous)?.checked_add(1)?.to_le_bytes();
+    let start = block + BLOCK_LEN;
+    let found = db
+        .get(start..end)?
+        .windows(id.len())
+        .enumerate()
+        .filter(|(_, window)| *window == id)
+        .map(|(offset, _)| start + offset)
+        .find(|&pos| has_person_id(db, pos))?;
+    let female = db[found - GENDER_FLAG_OFFSET] & FEMALE_FLAG != 0;
+    Some(if female { Gender::Female } else { Gender::Male })
+}
+
 fn read_player(db: &[u8], block: usize, limit: usize, reference: &Reference) -> Option<Player> {
     let tables = &reference.tables;
     if tables.len() < NAME_TABLES {
@@ -403,6 +441,7 @@ fn read_player(db: &[u8], block: usize, limit: usize, reference: &Reference) -> 
         birth_year: header.birth_date.year,
         birth_date: header.birth_date,
         age: 0,
+        gender: read_gender(db, block, scan_end),
         height_cm: if HEIGHT_RANGE.contains(&height_cm) { height_cm } else { 0 },
         nation_id: header.nation_id,
         club_id,
@@ -562,6 +601,33 @@ mod tests {
         assert_eq!(player.joined, Some(GameDate { day: 222, year: 2023 }));
         assert_eq!(player.contract_end, Some(GameDate { day: 182, year: 2028 }));
         assert_eq!(player.wage_euros, Some(81_000));
+    }
+
+    /// `flags, u32, id, uid, uid`, which closes a person's record.
+    fn record_end(flags: u32, id: u32, uid: u32) -> Vec<u8> {
+        [flags, 4, id, uid, uid].iter().flat_map(|value| value.to_le_bytes()).collect()
+    }
+
+    /// Two players in a row, with the first record closed by the given flags.
+    fn gender_of(flags: u32, id: u32) -> Option<Gender> {
+        let mut record = record_end(0, 500, 0xee00_1234);
+        // The last byte of the unique id is the first of the player's record.
+        assert_eq!(record.pop(), Some(0xee));
+        record.extend(player_record(146, 155, NO_NAME));
+        record.extend(record_end(flags, id, 0x7737_2b68));
+        parse_players(&database(&[record]))[0].gender
+    }
+
+    #[test]
+    fn reads_the_gender_at_the_end_of_the_record() {
+        assert_eq!(gender_of(0x1040_1000, 501), Some(Gender::Female));
+        assert_eq!(gender_of(0x1040_0200, 501), Some(Gender::Male));
+    }
+
+    #[test]
+    fn leaves_the_gender_out_when_the_record_end_is_not_the_players() {
+        assert_eq!(gender_of(0x1040_1000, 502), None);
+        assert_eq!(parse_players(&database(&[player_record(146, 155, NO_NAME)]))[0].gender, None);
     }
 
     #[test]

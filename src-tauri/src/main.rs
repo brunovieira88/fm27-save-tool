@@ -14,7 +14,7 @@ use std::time::UNIX_EPOCH;
 
 use fm_save::{
     analyze, create_visible_copy, plays_any, read_database, stat_value, AbilityModel, Condition,
-    GameDate, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
+    GameDate, Gender, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
     STAT_WAGE,
 };
 use live::{LiveChange, LiveEdit, LiveError, LivePlayer, LiveSession, RestoreResult};
@@ -354,10 +354,32 @@ struct ConditionRequest {
     value: i32,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum GenderFilter {
+    #[default]
+    Male,
+    Female,
+    All,
+}
+
+impl GenderFilter {
+    /// A player whose gender is unknown always passes, so nobody gets hidden.
+    fn passes(self, gender: Option<Gender>) -> bool {
+        match (self, gender) {
+            (Self::Male, Some(gender)) => gender == Gender::Male,
+            (Self::Female, Some(gender)) => gender == Gender::Female,
+            (Self::All, _) | (_, None) => true,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SearchRequest {
     query: String,
+    #[serde(default)]
+    gender: GenderFilter,
     club: String,
     positions: Vec<usize>,
     conditions: Vec<ConditionRequest>,
@@ -407,7 +429,8 @@ fn search(loaded: &LoadedPlayers, request: &SearchRequest) -> SearchResult {
         .iter()
         .enumerate()
         .filter(|(_, entry)| {
-            terms.iter().all(|term| entry.search.contains(term))
+            request.gender.passes(entry.player.gender)
+                && terms.iter().all(|term| entry.search.contains(term))
                 && plays_for(entry)
                 && plays_any(&entry.player, &request.positions)
                 && conditions.iter().all(|condition| condition.passes(&entry.player))
@@ -694,6 +717,7 @@ mod tests {
     fn request(query: &str) -> SearchRequest {
         SearchRequest {
             query: query.into(),
+            gender: GenderFilter::default(),
             club: String::new(),
             positions: Vec::new(),
             conditions: Vec::new(),
@@ -716,6 +740,7 @@ mod tests {
             not_for_sale: false,
             birth_date: GameDate { day: 1, year: 2000 },
             age: 26,
+            gender: Some(Gender::Male),
             height_cm: 180,
             nation_id: 162,
             club_id: 0,
@@ -761,6 +786,20 @@ mod tests {
         assert_eq!(names(&search(&loaded(), &descending)), ["Costa", "Alves", "Vieira"]);
         let ascending = SearchRequest { sort: 2, descending: false, ..request("") };
         assert_eq!(names(&search(&loaded(), &ascending)), ["Vieira", "Alves", "Costa"]);
+    }
+
+    #[test]
+    fn shows_men_unless_asked_otherwise() {
+        let mut woman = sample("Smith", 194, 90, 12);
+        woman.gender = Some(Gender::Female);
+        let mut unknown = sample("Unknown", 100, 50, 3);
+        unknown.gender = None;
+        let players = prepare(String::new(), 0, vec![sample("Costa", 140, 90, 12), woman, unknown]);
+        assert_eq!(names(&search(&players, &request(""))), ["Costa", "Unknown"]);
+        let women = SearchRequest { gender: GenderFilter::Female, ..request("") };
+        assert_eq!(names(&search(&players, &women)), ["Smith", "Unknown"]);
+        let all = SearchRequest { gender: GenderFilter::All, ..request("") };
+        assert_eq!(search(&players, &all).total, 3);
     }
 
     #[test]
@@ -867,6 +906,12 @@ mod tests {
         let started = std::time::Instant::now();
         let result = search(&loaded, &filtered);
         println!("filtered: {} in {:?}", result.total, started.elapsed());
+        for gender in [GenderFilter::Male, GenderFilter::Female, GenderFilter::All] {
+            let shown = |query| search(&loaded, &SearchRequest { gender, ..request(query) }).total;
+            println!("{gender:?}: {}, Olivia Smith: {}", shown(""), shown("olivia smith"));
+        }
+        let unknown = loaded.players.iter().filter(|entry| entry.player.gender.is_none()).count();
+        println!("unknown gender: {unknown}");
         println!("top: {:?}", result.players.iter().take(5).map(|p| &p.name).collect::<Vec<_>>());
         let club = SearchRequest { club: "Benfica".into(), ..request("") };
         let result = search(&loaded, &club);
