@@ -375,6 +375,13 @@ impl LiveSession {
         }
     }
 
+    /// Loading a career moves every team, and nothing tells when that happens.
+    fn forget_teams(&self) {
+        if let Some(run) = self.game.lock().ok().as_mut().and_then(|game| game.as_mut()) {
+            run.teams.clear();
+        }
+    }
+
     fn contract_vtable(&self, pid: &str) -> Option<Vec<u8>> {
         let session = self.game.lock().ok()?;
         session.as_ref().filter(|run| run.pid == pid).and_then(|run| run.contract_vtable.clone())
@@ -603,6 +610,52 @@ fn write_state(
     Ok(())
 }
 
+/// The unique id of the person at a player's address.
+fn read_uid(client: &mut Client, player: u64) -> Result<u32, LiveError> {
+    let person = player + transfer::PLAYER_PERSON_OFFSET + staff_shift(client, player);
+    let bytes = client.read(person + transfer::PERSON_UID_OFFSET, 4)?;
+    Ok(u32::from_le_bytes(bytes.try_into().map_err(|_| LiveError::Changed)?))
+}
+
+/// Refuses an address that holds someone else. The save lacks the id of very
+/// few players, who are only checked by their ratings.
+fn check_person(client: &mut Client, player: u64, uid: Option<u32>) -> Result<(), LiveError> {
+    match uid {
+        Some(uid) if read_uid(client, player)? != uid => Err(LiveError::Changed),
+        _ => Ok(()),
+    }
+}
+
+fn read_team_id(client: &mut Client, team: u64) -> Result<u32, LiveError> {
+    let bytes = client.read(team + transfer::TEAM_ID_OFFSET as u64, 4)?;
+    Ok(u32::from_le_bytes(bytes.try_into().map_err(|_| LiveError::Changed)?))
+}
+
+/// Whether the change still describes the career in the game. Loading another
+/// one gives the addresses to other players and teams.
+fn is_current(client: &mut Client, marker: &[u8], change: &Change) -> bool {
+    has_marker(client, change.address, marker)
+        && change.uid.is_some_and(|uid| read_uid(client, change.address) == Ok(uid))
+        && change.transfer.as_ref().is_none_or(|transfer| {
+            !transfer.teams.is_empty()
+                && transfer.teams.iter().all(|&(team, id)| read_team_id(client, team) == Ok(id))
+        })
+}
+
+/// The changes that can still be undone. The others are dropped from the log,
+/// or a new change at the same address would be added to them.
+fn current_changes(client: &mut Client, session: &LiveSession, pid: &str) -> (Vec<u8>, Vec<Change>) {
+    let (marker, mut changes) = session.pending(pid);
+    changes.retain(|change| {
+        let current = is_current(client, &marker, change);
+        if !current {
+            session.forget(change.address);
+        }
+        current
+    });
+    (marker, changes)
+}
+
 /// Finds a player in the running game and returns what the game holds now. An
 /// edited player is reached through the log, because many edits can leave it
 /// too far from the save. Otherwise the values in the save are used, and the
@@ -611,9 +664,10 @@ pub fn locate(
     session: &LiveSession,
     key: &str,
     block: &[u8],
+    uid: Option<u32>,
     candidates: &[Vec<u8>],
 ) -> Result<LivePlayer, LiveError> {
-    locate_with(&mut Client::connect()?, session, key, block, candidates)
+    locate_with(&mut Client::connect()?, session, key, block, uid, candidates)
 }
 
 fn locate_with(
@@ -621,6 +675,7 @@ fn locate_with(
     session: &LiveSession,
     key: &str,
     block: &[u8],
+    uid: Option<u32>,
     candidates: &[Vec<u8>],
 ) -> Result<LivePlayer, LiveError> {
     let pid = client.pid()?;
@@ -635,7 +690,7 @@ fn locate_with(
             learned
         }
     };
-    let (_, changes) = session.pending(&pid);
+    let (_, changes) = current_changes(client, session, &pid);
     let known = changes.iter().find(|change| change.key == key).map(|change| change.address);
     let address = match known.filter(|address| has_marker(client, *address, &marker)) {
         Some(address) => address,
@@ -645,6 +700,7 @@ fn locate_with(
             fm_live::hex::encode(block)
         ))?)?,
     };
+    check_person(client, address, uid).map_err(|_| LiveError::NotFound)?;
     let mut player = LivePlayer::new(address, &read_state(client, address)?);
     player.contract = read_contract(client, session, &pid, address).ok().map(|found| found.view());
     Ok(player)
@@ -664,6 +720,8 @@ pub struct LiveEdit {
     potential_after: u16,
     #[serde(default)]
     contract: Option<ContractEdit>,
+    #[serde(default)]
+    uid: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -725,6 +783,8 @@ fn apply_with(
     if !has_marker(client, address, &marker) {
         return Err(LiveError::Changed);
     }
+    check_person(client, address, edit.uid)?;
+    current_changes(client, session, &pid);
     let contract_edit = match &edit.contract {
         Some(change) if change.before != change.after => {
             let found = read_contract(client, session, &pid, address)?;
@@ -770,6 +830,7 @@ fn apply_with(
         key: edit.key.clone(),
         name: edit.name.clone(),
         address,
+        uid: Some(read_uid(client, address)?),
         original: live.clone(),
         applied: after.clone(),
         contract,
@@ -791,6 +852,8 @@ pub struct TransferRequest {
     /// Pounds the new club pays the old one.
     #[serde(default)]
     pub fee: u32,
+    #[serde(default)]
+    pub uid: Option<u32>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -1424,7 +1487,18 @@ fn prepare_transfer(
         }
     }
     plan.moves.push((player, applied.clone()));
-    Ok((plan, TransferChange { original, applied, signing, captain_of, payments }))
+    let mut teams = Vec::new();
+    for place in [Some(&original), Some(&applied), signing.as_ref().map(|signing| &signing.placement)]
+        .into_iter()
+        .flatten()
+    {
+        for team in [place.team, place.contract_team].iter().chain(&place.squads) {
+            if *team != 0 && !teams.iter().any(|(known, _)| known == team) {
+                teams.push((*team, read_team_id(client, *team)?));
+            }
+        }
+    }
+    Ok((plan, TransferChange { original, applied, signing, captain_of, payments, teams }))
 }
 
 fn transfer_with(
@@ -1439,6 +1513,9 @@ fn transfer_with(
     if !has_marker(client, player, &marker) {
         return Err(LiveError::Changed);
     }
+    check_person(client, player, request.uid)?;
+    current_changes(client, session, &pid);
+    session.forget_teams();
     let (plan, transfer) = prepare_transfer(client, session, &pid, player, request, today)?;
     let amateur = transfer.signing.as_ref().map(|signing| signing.amateur);
     let released = amateur.and_then(|amateur| player_name(client, amateur));
@@ -1447,6 +1524,7 @@ fn transfer_with(
         key: request.key.clone(),
         name: request.name.clone(),
         address: player,
+        uid: Some(read_uid(client, player)?),
         original: state.clone(),
         applied: state,
         contract: None,
@@ -1551,7 +1629,7 @@ fn changes_with(client: &mut Client, session: &LiveSession) -> Vec<LiveChange> {
     let Ok(pid) = client.pid() else {
         return Vec::new();
     };
-    let (marker, changes) = session.pending(&pid);
+    let (marker, changes) = current_changes(client, session, &pid);
     if !changes.iter().any(|change| has_marker(client, change.address, &marker)) {
         return Vec::new();
     }
@@ -1639,7 +1717,8 @@ fn restore_with(
 ) -> Result<RestoreResult, LiveError> {
     let only = address.map(|text| parse_address(text).ok_or(LiveError::Changed)).transpose()?;
     let pid = client.pid()?;
-    let (marker, changes) = session.pending(&pid);
+    let (marker, changes) = current_changes(client, session, &pid);
+    session.forget_teams();
     let mut result = RestoreResult::default();
     for change in changes.iter().filter(|change| only.is_none_or(|only| only == change.address)) {
         match restore_change(client, session, &pid, change, &marker) {
@@ -1814,6 +1893,7 @@ mod tests {
         let mut after = before.clone();
         after[index] = value;
         LiveEdit {
+            uid: None,
             key: format!("player-{address:x}"),
             name: "Otamendi".into(),
             address: format!("{address:x}"),
@@ -1949,7 +2029,7 @@ mod tests {
         game.write(FIRST_PLAYER + ABILITY_OFFSET, &[0x67, 0x65, 0x68, 0x66]);
         let mut client = connect(&game);
         let session = LiveSession::with_log(folder.path().join("originals.json"));
-        let found = locate_with(&mut client, &session, "player", &block, &[]).unwrap();
+        let found = locate_with(&mut client, &session, "player", &block, None, &[]).unwrap();
         assert_eq!(found.address, format!("{SECOND_PLAYER:x}"));
         assert_eq!(session.cached(&client.pid().unwrap()), Some(MARKER.to_vec()));
     }
@@ -1988,7 +2068,7 @@ mod tests {
     fn locate_first(client: &mut Client, session: &LiveSession, game: &FakeGame) -> LivePlayer {
         let mut block = vec![0; BLOCK_LEN];
         game.read(FIRST_PLAYER, &mut block);
-        locate_with(client, session, "first", &block, &[]).unwrap()
+        locate_with(client, session, "first", &block, None, &[]).unwrap()
     }
 
     fn read_u64_at(game: &FakeGame, address: u64) -> u64 {
@@ -2186,7 +2266,7 @@ mod tests {
 
     fn request() -> TransferRequest {
         let address = format!("{MOVER:x}");
-        TransferRequest { key: "mover".into(), name: "Mover".into(), address, team: NEW_ID, fee: 0 }
+        TransferRequest { key: "mover".into(), name: "Mover".into(), address, team: NEW_ID, fee: 0, uid: None }
     }
 
     fn squad(client: &mut Client, team: u64) -> Vec<u64> {
@@ -2395,6 +2475,64 @@ mod tests {
         assert_eq!((money(&game, NEW_TEAM), money(&game, OLD_TEAM)), (5_000, 0));
     }
 
+    fn set_uid(game: &FakeGame, player: u64, uid: u32) {
+        let person = player + transfer::PLAYER_PERSON_OFFSET;
+        game.write(person + transfer::PERSON_UID_OFFSET, &uid.to_le_bytes());
+    }
+
+    /// Loading a career without closing the game leaves the log as it was,
+    /// with someone else at the address of the player.
+    #[test]
+    fn forgets_changes_from_a_career_that_was_closed() {
+        let (game, folder) = (game_with_teams(2), tempfile::tempdir().unwrap());
+        let mut client = connect(&game);
+        let session = session_in(&folder, &mut client);
+        set_uid(&game, MOVER, 7);
+        let request = TransferRequest { uid: Some(7), ..request() };
+        transfer_with(&mut client, &session, &request, TODAY).unwrap();
+        assert_eq!(changes_with(&mut client, &session).len(), 1);
+
+        set_uid(&game, MOVER, 8);
+        let before = game.bytes.lock().unwrap().clone();
+        let block = client.read(TEAMMATE, BLOCK_LEN).unwrap();
+        let found = locate_with(&mut client, &session, "mover", &block, None, &[]).unwrap();
+        assert_eq!(found.address, format!("{TEAMMATE:x}"));
+        assert!(session.log().unwrap().changes.is_empty());
+        let result = restore_with(&mut client, &session, None).unwrap();
+        assert_eq!((result.restored.len(), result.failed), (0, 0));
+        assert!(*game.bytes.lock().unwrap() == before, "the game was changed");
+    }
+
+    #[test]
+    fn forgets_a_transfer_between_teams_that_moved() {
+        let (game, folder) = (game_with_teams(2), tempfile::tempdir().unwrap());
+        let mut client = connect(&game);
+        let session = session_in(&folder, &mut client);
+        transfer_with(&mut client, &session, &request(), TODAY).unwrap();
+        game.write(OLD_TEAM + transfer::TEAM_ID_OFFSET as u64, &99u32.to_le_bytes());
+        assert!(changes_with(&mut client, &session).is_empty());
+        assert!(session.log().unwrap().changes.is_empty());
+    }
+
+    #[test]
+    fn never_changes_another_person() {
+        let (game, folder) = (game_with_teams(2), tempfile::tempdir().unwrap());
+        let mut client = connect(&game);
+        let session = session_in(&folder, &mut client);
+        set_uid(&game, MOVER, 8);
+        let before = game.bytes.lock().unwrap().clone();
+        let request = TransferRequest { uid: Some(7), ..request() };
+        let refused = transfer_with(&mut client, &session, &request, TODAY).unwrap_err();
+        assert_eq!(refused, LiveError::Changed);
+        let edit = LiveEdit { uid: Some(7), ..edit(&game, MOVER, 20, 99, 150) };
+        assert_eq!(apply_with(&mut client, &session, &edit), Err(LiveError::Changed));
+        let block = client.read(MOVER, BLOCK_LEN).unwrap();
+        let found = locate_with(&mut client, &session, "mover", &block, Some(7), &[]);
+        assert_eq!(found.err(), Some(LiveError::NotFound));
+        assert!(*game.bytes.lock().unwrap() == before, "the game was changed");
+        assert!(session.log().unwrap().changes.is_empty());
+    }
+
     /// The error of a transfer that must leave the game and the log alone.
     fn refused(game: &Arc<FakeGame>) -> LiveError {
         let folder = tempfile::tempdir().unwrap();
@@ -2497,7 +2635,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let session = LiveSession::with_log(folder.path().join("log.json"));
         players.iter().step_by(players.len() / 40).find_map(|block| {
-            locate_with(&mut client, &session, "probe", block, &[]).ok()
+            locate_with(&mut client, &session, "probe", block, None, &[]).ok()
         });
         let pid = client.pid().unwrap();
         let marker = session.cached(&pid).unwrap();
@@ -2569,7 +2707,7 @@ mod tests {
             };
             let block = [player.positions.as_slice(), &player.attributes].concat();
             let session = LiveSession::with_log(tempfile::tempdir().unwrap().path().join("log.json"));
-            let Ok(found) = locate_with(&mut client, &session, "probe", &block, &candidates) else {
+            let Ok(found) = locate_with(&mut client, &session, "probe", &block, None, &candidates) else {
                 println!("{}: not found in the game", player.name);
                 continue;
             };
@@ -2597,7 +2735,7 @@ mod tests {
         heavy.after = vec![50; BLOCK_LEN];
         apply_with(&mut client, &session, &heavy).unwrap();
         let key = format!("player-{FIRST_PLAYER:x}");
-        let found = locate_with(&mut client, &session, &key, &save_block, &[]).unwrap();
+        let found = locate_with(&mut client, &session, &key, &save_block, None, &[]).unwrap();
         assert_eq!(found.address, format!("{FIRST_PLAYER:x}"));
         assert_eq!(found.attributes, vec![50; ATTRIBUTE_COUNT]);
     }

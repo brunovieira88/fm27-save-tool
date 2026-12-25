@@ -79,6 +79,7 @@ mod tests {
             not_for_sale: false,
             age: 25,
             gender: Some(crate::Gender::Male),
+            uid: None,
             birth_date: crate::GameDate { day: 213, year: 2001 },
             height_cm: 199,
             nation_id: 174,

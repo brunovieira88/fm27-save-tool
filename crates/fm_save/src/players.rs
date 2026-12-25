@@ -85,6 +85,9 @@ pub struct Player {
     pub age: u16,
     /// Missing for the few records whose end could not be found.
     pub gender: Option<Gender>,
+    /// The person's unique id, which the running game uses too. Missing for
+    /// the same records as the gender.
+    pub uid: Option<u32>,
     pub height_cm: u16,
     pub nation_id: u16,
     pub club_id: u32,
@@ -512,6 +515,7 @@ fn read_player(db: &[u8], block: usize, limit: usize, reference: &Reference) -> 
         birth_date: header.birth_date,
         age: 0,
         gender: record_end.map(|end| read_gender(db, end)),
+        uid: record_end.and_then(|end| read_u32(db, end + 4)),
         height_cm: if HEIGHT_RANGE.contains(&height_cm) { height_cm } else { 0 },
         nation_id: header.nation_id,
         club_id,
@@ -731,6 +735,7 @@ mod tests {
         let players = parse_players(&database(&[closed_record(weak)]));
         assert_eq!(players.len(), 1);
         assert_eq!((players[0].name.as_str(), players[0].current_ability), ("Anatolii Trubin", 40));
+        assert_eq!(players[0].uid, Some(0xee00_1235));
     }
 
     #[test]

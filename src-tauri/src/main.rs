@@ -237,6 +237,7 @@ struct PlayerView {
     not_for_sale: bool,
     /// Unknown for a few players, who are then offered every club.
     female: Option<bool>,
+    uid: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -273,6 +274,7 @@ impl From<&Player> for PlayerView {
             value_euros: player.value_euros,
             not_for_sale: player.not_for_sale,
             female: player.gender.map(|gender| gender == Gender::Female),
+            uid: player.uid,
         }
     }
 }
@@ -632,6 +634,7 @@ async fn live_locate(
     key: String,
     positions: Vec<u8>,
     attributes: Vec<u8>,
+    uid: Option<u32>,
     store: State<'_, PlayerStore>,
     session: State<'_, Arc<LiveSession>>,
 ) -> Result<LocatedPlayer, ApiError> {
@@ -640,7 +643,7 @@ async fn live_locate(
     let euro_rate = store.current().and_then(|loaded| loaded.euro_rate);
     let session = Arc::clone(&session);
     let player = spawn_blocking(move || {
-        live::locate(&session, &key, &block, &candidates).map_err(ApiError::from)
+        live::locate(&session, &key, &block, uid, &candidates).map_err(ApiError::from)
     })
     .await
     .map_err(|_| internal_error())??;
@@ -843,6 +846,7 @@ mod tests {
             birth_date: GameDate { day: 1, year: 2000 },
             age: 26,
             gender: Some(Gender::Male),
+            uid: None,
             height_cm: 180,
             nation_id: 162,
             club_id: 0,

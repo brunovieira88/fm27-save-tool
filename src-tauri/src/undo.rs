@@ -58,6 +58,9 @@ pub struct TransferChange {
     /// Places where a team named the player captain or vice-captain.
     pub captain_of: Vec<u64>,
     pub payments: Vec<Payment>,
+    /// Every team in the two placements, with its id.
+    #[serde(default)]
+    pub teams: Vec<(u64, u32)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,6 +68,10 @@ pub struct Change {
     pub key: String,
     pub name: String,
     pub address: u64,
+    /// The person's unique id. Another player can take over the address when
+    /// a career is loaded without closing the game.
+    #[serde(default)]
+    pub uid: Option<u32>,
     pub original: Snapshot,
     pub applied: Snapshot,
     /// Logs from before contracts could be edited have none.
@@ -105,6 +112,9 @@ fn record_transfer(known: &mut Option<TransferChange>, change: Option<TransferCh
         Some(mut first) => {
             first.applied = change.applied;
             first.payments.extend(change.payments);
+            first.teams.extend(change.teams);
+            first.teams.sort_unstable();
+            first.teams.dedup();
             first
         }
         None => change,
@@ -216,7 +226,7 @@ mod tests {
         Change {
             key: "Otamendi".into(),
             name: "Otamendi".into(),
-            address,
+            address, uid: Some(1),
             original,
             applied,
             contract: None,
@@ -270,6 +280,7 @@ mod tests {
             signing: None,
             captain_of: Vec::new(),
             payments: Vec::new(),
+            teams: Vec::new(),
         });
         change
     }

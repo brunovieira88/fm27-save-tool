@@ -898,6 +898,7 @@ async function openEditor(player) {
     key: playerKey(player),
     positions: player.positions,
     attributes: player.attributes,
+    uid: player.uid,
   });
   notify(null);
   const contract = live.contract && {
@@ -929,6 +930,7 @@ async function applyEdit() {
         key: playerKey(player),
         name: player.name,
         address: live.address,
+        uid: player.uid,
         before: [...live.positions, ...live.attributes],
         after: [...editing.positions, ...attributes],
         currentBefore: live.currentAbility,
@@ -1045,9 +1047,9 @@ function openTransfer(player) {
 async function transferPlayer(player, club, fee) {
   notify(text.locating);
   const key = playerKey(player);
-  const live = await invoke("live_locate", { key, positions: player.positions, attributes: player.attributes });
+  const live = await invoke("live_locate", { key, positions: player.positions, attributes: player.attributes, uid: player.uid });
   notify(text.transferring);
-  const request = { key, name: player.name, address: live.address, team: club.team, fee };
+  const request = { key, name: player.name, address: live.address, team: club.team, fee, uid: player.uid };
   const { released } = await invoke("live_transfer", { request });
   const before = { club: player.club, freeAgent: player.freeAgent };
   originalClubs.set(key, originalClubs.get(key) ?? before);
