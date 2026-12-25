@@ -2,6 +2,8 @@ const TEXT = {
   pt: {
     search: "Pesquisar jogadores",
     filters: "Filtros",
+    gender: "Género",
+    genders: { male: "Masculino", female: "Feminino", all: "Todos" },
     club: "Clube",
     liveStart: "Abrir FM27 com editor",
     liveWaiting: "A abrir o FM27…",
@@ -135,6 +137,8 @@ const TEXT = {
   en: {
     search: "Search players",
     filters: "Filters",
+    gender: "Gender",
+    genders: { male: "Men", female: "Women", all: "All" },
     club: "Club",
     liveStart: "Open FM27 with editor",
     liveWaiting: "Opening FM27…",
@@ -332,6 +336,7 @@ const CLAUSES = {
   40: { money: true, param: "assists" },
 };
 const DAY_MS = 86400000;
+const DEFAULT_GENDER = "male";
 
 const lang = navigator.language.toLowerCase().startsWith("pt") ? "pt" : "en";
 const text = TEXT[lang];
@@ -357,6 +362,7 @@ let currentPlayer = null;
 let editing = null;
 let recommendFrame = 0;
 let recommendTurn = 0;
+let gender = DEFAULT_GENDER;
 let positions = new Set();
 let conditions = [];
 let sortStat = STAT_CURRENT;
@@ -1012,6 +1018,7 @@ function searchRequest(offset) {
   return {
     offset,
     query: el("search").value,
+    gender,
     club: el("club-filter").value,
     positions: [...positions],
     conditions: conditions
@@ -1023,7 +1030,7 @@ function searchRequest(offset) {
 }
 
 function filterCount() {
-  return positions.size + conditions.length + (el("club-filter").value.trim() ? 1 : 0);
+  return positions.size + conditions.length + (el("club-filter").value.trim() ? 1 : 0) + (gender === DEFAULT_GENDER ? 0 : 1);
 }
 
 function queueSearch() {
@@ -1139,13 +1146,15 @@ function suggestClubs() {
 function clearFilters() {
   el("club-filter").value = "";
   el("club-list").replaceChildren();
+  gender = DEFAULT_GENDER;
+  showGender();
   positions = new Set();
   conditions = [];
   sortStat = STAT_CURRENT;
   descending = true;
   el("conditions").replaceChildren();
   el("sort").value = sortStat;
-  document.querySelectorAll(".chip").forEach((chip) => chip.setAttribute("aria-pressed", "false"));
+  document.querySelectorAll("#positions .chip").forEach((chip) => chip.setAttribute("aria-pressed", "false"));
   showDirection();
   filtersChanged();
 }
@@ -1163,7 +1172,28 @@ function positionChip(label, index) {
   return chip;
 }
 
+function showGender() {
+  for (const chip of el("gender").children) {
+    chip.setAttribute("aria-pressed", String(chip.dataset.gender === gender));
+  }
+}
+
+function genderChip([value, label]) {
+  const chip = make("button", label, "chip");
+  chip.type = "button";
+  chip.dataset.gender = value;
+  chip.addEventListener("click", () => {
+    gender = value;
+    showGender();
+    filtersChanged();
+  });
+  return chip;
+}
+
 function setUpFilters() {
+  el("gender").setAttribute("aria-label", text.gender);
+  el("gender").append(...Object.entries(text.genders).map(genderChip));
+  showGender();
   el("filters-toggle").textContent = text.filters;
   el("club-filter").placeholder = text.club;
   el("club-filter").setAttribute("aria-label", text.club);

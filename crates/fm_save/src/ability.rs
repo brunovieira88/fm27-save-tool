@@ -160,6 +160,7 @@ mod tests {
             birth_year: 2000,
             birth_date: GameDate { year: 2000, day: 1 },
             age: 25,
+            gender: Some(crate::Gender::Male),
             height_cm: 180,
             nation_id: 0,
             club_id: 0,
