@@ -100,7 +100,7 @@ Nomes das classes tirados da RTTI do executável de Windows. Offsets do jogador 
 - Em +488 do jogador há um objeto de 32 bytes com os acordos, ou 0: +0 empréstimo (`LOAN_CONTRACT`), +8 equipa B (`B_CLUB_CONTRACT`), +16 e +24 os mesmos para o futuro. Em todos, +8 é a pessoa e +16 a equipa. Nunca está todo a zeros: sem acordos, o ponteiro é 0.
 - Emprestado: a equipa em -32 é a do empréstimo, o contrato é do dono e as duas equipas têm o jogador na lista.
 - Jogador livre: equipa e contrato a 0, em nenhuma lista. 832 têm equipa sem contrato nem lista; não se sabe o que são e a app recusa-os.
-- `CLUB`: +24 e +32 lista das equipas (início e fim), +336 finanças. `CLUB_FINANCE` nos clubes das ligas em jogo e no do utilizador, `CLUB_FINANCE_BASE` nos outros. Em +12 está o saldo (`i32`), quase de certeza em libras como o resto do dinheiro: os valores dos clubes são plausíveis (Freiburg 181,6 M, PSG 401,0 M, Man Utd -122,5 M em dezembro de 2028), mas ainda não foi comparado com o ecrã de finanças do jogo. O orçamento de transferências é outro campo, não identificado.
+- `CLUB`: +24 e +32 lista das equipas (início e fim), +336 finanças. `CLUB_FINANCE` nos clubes das ligas em jogo e no do utilizador, `CLUB_FINANCE_BASE` nos outros. Em +12 está o saldo em libras (`i32`), confirmado com o ecrã de finanças do jogo: Freiburg 182 487 277 na memória, 212 M € no jogo. O orçamento de transferências é outro campo, não identificado.
 - Contrato, +195: 1 profissional, 2 amador sem salário nem cláusulas.
 - Cada jogador está na lista da sua equipa e em mais nenhuma. Os emprestados podem estar em duas, e o contrato aponta para outro clube.
 - 9 em cada 10 listas estão cheias. O editor não pede memória ao jogo: troca a lista com a de outra equipa que tenha espaço.
