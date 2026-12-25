@@ -12,10 +12,11 @@ const TEXT = {
     transfer: "Transferir",
     transferTo: "Clube de destino",
     transferRoute: (from, to) => `${from} → ${to ?? "…"}`,
-    transferHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. O contrato mantém-se e podes editá-lo depois. Um empréstimo termina e um acordo com outro clube é anulado. O jogo não cria notícia nem histórico. Se o jogador sai do teu clube, revê a tática.",
+    transferHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. O contrato mantém-se e podes editá-lo depois. O valor sai do saldo do novo clube, que pode ficar negativo, e entra no do clube a que o jogador pertence. Um empréstimo termina e um acordo com outro clube é anulado. O jogo não cria notícia nem histórico. Se o jogador sai do teu clube, revê a tática.",
     transferFreeHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. O jogador assina por dois anos com um salário normal no plantel, que podes editar depois. O contrato vem de um amador de um clube pequeno, que fica sem clube.",
     transferUntested: "Experimental: ninguém testou transferências no macOS. Podem fechar o jogo ou estragar a carreira.",
-    transferFee: "Valor em libras (opcional)",
+    transferFee: (label) => `${label} (opcional)`,
+    transferFeeName: "Valor pago ao clube",
     releasedPlayer: (name) => ` ${name} ficou sem clube.`,
     transferring: "A transferir…",
     transferred: (club) => `Transferido para ${club}. Avança um dia para o veres no jogo.`,
@@ -166,10 +167,11 @@ const TEXT = {
     transfer: "Transfer",
     transferTo: "New club",
     transferRoute: (from, to) => `${from} → ${to ?? "…"}`,
-    transferHint: "Save a copy of the career first and leave the game on one screen, without advancing days. The contract stays and can be edited afterwards. A loan ends and an agreement with another club is cancelled. The game adds no news or history. If the player leaves your club, check your tactics.",
+    transferHint: "Save a copy of the career first and leave the game on one screen, without advancing days. The contract stays and can be edited afterwards. The fee leaves the new club's balance, which can go negative, and goes to the club that owns the player. A loan ends and an agreement with another club is cancelled. The game adds no news or history. If the player leaves your club, check your tactics.",
     transferFreeHint: "Save a copy of the career first and leave the game on one screen, without advancing days. The player signs for two years on a normal wage for the squad, which can be edited afterwards. The contract comes from an amateur at a small club, who is left without one.",
     transferUntested: "Experimental: nobody has tested transfers on macOS. They may close the game or damage the career.",
-    transferFee: "Fee in pounds (optional)",
+    transferFee: (label) => `${label} (optional)`,
+    transferFeeName: "Fee paid to the club",
     releasedPlayer: (name) => ` ${name} is now without a club.`,
     transferring: "Transferring…",
     transferred: (club) => `Transferred to ${club}. Advance one day to see it in the game.`,
@@ -396,7 +398,8 @@ let shownPlayers = 0;
 let clubs = [];
 let destinations = [];
 let transfersUntested = false;
-let feesSupported = false;
+// Euros per pound in the open save, when known.
+let euroRate = null;
 let liveConnected = false;
 let liveSupported = null;
 let changes = new Map();
@@ -993,11 +996,11 @@ function openTransfer(player) {
   const fee = make("input", undefined, "transfer-club");
   fee.type = "number";
   fee.min = 0;
-  fee.max = MAX_FEE;
+  fee.max = euroRate ? Math.floor(MAX_FEE * euroRate) : MAX_FEE;
   fee.step = 1;
-  fee.placeholder = text.transferFee;
-  fee.setAttribute("aria-label", text.transferFee);
-  fee.hidden = !feesSupported || player.freeAgent;
+  fee.placeholder = text.transferFee(moneyLabel({ rate: euroRate }, text.transferFeeName));
+  fee.setAttribute("aria-label", fee.placeholder);
+  fee.hidden = player.freeAgent;
   const apply = make("button", text.transfer, "primary");
   apply.type = "button";
   apply.disabled = true;
@@ -1021,7 +1024,8 @@ function openTransfer(player) {
     controls.forEach((control) => { control.disabled = true; });
     apply.textContent = text.transferring;
     try {
-      await transferPlayer(player, club, Number(fee.value));
+      const typed = Number(fee.value);
+      await transferPlayer(player, club, euroRate ? Math.round(typed / euroRate) : typed);
     } catch (error) {
       controls.forEach((control) => { control.disabled = false; });
       apply.textContent = text.transfer;
@@ -1108,7 +1112,6 @@ async function checkLive() {
   if (status.supported !== liveSupported) {
     liveSupported = status.supported;
     transfersUntested = status.transfersUntested;
-    feesSupported = status.fees;
     showLive();
   }
   if (status.outdated) fail({ code: "live_outdated" });
@@ -1455,6 +1458,7 @@ async function openSave(next) {
   await invoke("load_players", { path: save.path });
   clubs = await invoke("list_clubs");
   destinations = await invoke("list_destinations");
+  euroRate = await invoke("euro_rate");
   await search();
 }
 

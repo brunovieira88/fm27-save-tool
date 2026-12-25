@@ -780,10 +780,6 @@ fn apply_with(
     apply_writes(client, &writes.unwrap_or_default())
 }
 
-/// Transfers can move money once the balance has been compared with the one
-/// the game shows. Until then the app does not offer it.
-pub const FEES_CONFIRMED: bool = false;
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferRequest {
@@ -1349,9 +1345,6 @@ pub fn transfer(
     request: &TransferRequest,
     today: contract::Date,
 ) -> Result<TransferResult, LiveError> {
-    if request.fee > 0 && !FEES_CONFIRMED {
-        return Err(LiveError::BadFee);
-    }
     transfer_with(&mut Client::connect()?, session, request, today)
 }
 
@@ -2537,9 +2530,10 @@ mod tests {
                 Err(error) => format!("{error:?}"),
             };
             let started = std::time::Instant::now();
-            let request = TransferRequest { team: 602, ..request() };
+            let request = TransferRequest { team: 602, fee: 1_000_000, ..request() };
             let plan = prepare_transfer(&mut client, &session, &pid, player, &request, today)
                 .and_then(|(plan, _)| {
+                    assert_eq!(plan.money.iter().map(|&(_, change)| change).sum::<i64>(), 0);
                     let donors = find_donors(&mut client, &session, &pid, &plan)?;
                     plan_writes(&mut client, &session, &pid, &plan, &donors)
                         .map_err(|_| LiveError::Changed)?;
