@@ -583,7 +583,6 @@ struct LiveStatus {
     supported: bool,
     /// Nobody has tried transfers in the macOS version of the game yet.
     transfers_untested: bool,
-    fees: bool,
 }
 
 #[tauri::command]
@@ -596,7 +595,6 @@ async fn live_status() -> Result<LiveStatus, ApiError> {
             game_running: game_is_running(),
             supported: cfg!(any(target_os = "macos", windows)),
             transfers_untested: cfg!(target_os = "macos"),
-            fees: live::FEES_CONFIRMED,
         }
     })
     .await
@@ -669,6 +667,12 @@ async fn live_transfer(
     spawn_blocking(move || live::transfer(&session, &request, today).map_err(ApiError::from))
         .await
         .map_err(|_| internal_error())?
+}
+
+/// Euros per pound in the open save.
+#[tauri::command]
+fn euro_rate(store: State<'_, PlayerStore>) -> Option<f32> {
+    store.current().and_then(|loaded| loaded.euro_rate)
 }
 
 #[tauri::command]
@@ -774,6 +778,7 @@ fn main() {
             search_players,
             list_clubs,
             list_destinations,
+            euro_rate,
             live_status,
             live_start,
             live_locate,
