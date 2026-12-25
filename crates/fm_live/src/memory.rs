@@ -19,7 +19,9 @@ pub trait Memory {
     fn write(&self, address: u64, bytes: &[u8]) -> bool;
 
     /// Stops the process until the returned value is dropped, so it never sees
-    /// a change made of several writes half done. Nothing where unsupported.
+    /// a change made of several writes half done. On macOS the caller runs in
+    /// that process: a stopped thread may hold the allocator's lock, so nothing
+    /// may allocate or free memory until the value is dropped.
     fn pause(&self) -> Option<Box<dyn std::any::Any>> {
         None
     }
@@ -213,15 +215,82 @@ mod process {
     use std::mem::{size_of, MaybeUninit};
 
     use mach2::kern_return::KERN_SUCCESS;
+    use mach2::mach_init::mach_thread_self;
+    use mach2::mach_port::mach_port_deallocate;
+    use mach2::mach_types::{thread_act_array_t, thread_act_t};
     use mach2::message::mach_msg_type_number_t;
     use mach2::port::mach_port_t;
+    use mach2::task::task_threads;
+    use mach2::thread_act::{thread_resume, thread_suspend};
     use mach2::traps::mach_task_self;
-    use mach2::vm::{mach_vm_read_overwrite, mach_vm_region, mach_vm_write};
+    use mach2::vm::{mach_vm_deallocate, mach_vm_read_overwrite, mach_vm_region, mach_vm_write};
     use mach2::vm_prot::{VM_PROT_EXECUTE, VM_PROT_READ, VM_PROT_WRITE};
     use mach2::vm_region::{
         vm_region_basic_info_64, vm_region_info_t, VM_REGION_BASIC_INFO_64,
     };
     use mach2::vm_types::{mach_vm_address_t, mach_vm_size_t};
+
+    /// The other threads of this process, listed by the kernel in memory that
+    /// does not come from the allocator. Resumes them when dropped.
+    struct Paused {
+        threads: thread_act_array_t,
+        count: mach_msg_type_number_t,
+        /// How many of the listed threads were gone through.
+        reached: usize,
+        own: thread_act_t,
+    }
+
+    impl Paused {
+        fn list() -> Option<Self> {
+            let mut threads: thread_act_array_t = std::ptr::null_mut();
+            let mut count = 0;
+            let result = unsafe { task_threads(mach_task_self(), &mut threads, &mut count) };
+            (result == KERN_SUCCESS).then(|| Self {
+                threads,
+                count,
+                reached: 0,
+                own: unsafe { mach_thread_self() },
+            })
+        }
+
+        fn thread(&self, index: usize) -> thread_act_t {
+            unsafe { *self.threads.add(index) }
+        }
+
+        /// Leaves out this thread, and forgets those that ended meanwhile.
+        fn suspend(&mut self) {
+            while self.reached < self.count as usize {
+                let thread = self.thread(self.reached);
+                if thread != self.own && unsafe { thread_suspend(thread) } != KERN_SUCCESS {
+                    unsafe {
+                        mach_port_deallocate(mach_task_self(), thread);
+                        *self.threads.add(self.reached) = self.own;
+                    }
+                }
+                self.reached += 1;
+            }
+        }
+    }
+
+    impl Drop for Paused {
+        fn drop(&mut self) {
+            let task = unsafe { mach_task_self() };
+            for index in 0..self.reached {
+                let thread = self.thread(index);
+                if thread != self.own {
+                    unsafe {
+                        thread_resume(thread);
+                        mach_port_deallocate(task, thread);
+                    }
+                }
+            }
+            let len = self.count as usize * size_of::<thread_act_t>();
+            unsafe {
+                mach_vm_deallocate(task, self.threads as mach_vm_address_t, len as mach_vm_size_t);
+                mach_port_deallocate(task, self.own);
+            }
+        }
+    }
 
     /// The memory of the process this module runs in. The kernel performs each
     /// copy, so a region that disappears returns an error instead of crashing.
@@ -292,6 +361,13 @@ mod process {
                 mach_vm_write(self.task, address, bytes.as_ptr() as usize, bytes.len() as u32)
             };
             result == KERN_SUCCESS
+        }
+
+        fn pause(&self) -> Option<Box<dyn std::any::Any>> {
+            // The box is allocated before the first thread stops.
+            let mut paused = Box::new(Paused::list()?);
+            paused.suspend();
+            Some(paused)
         }
     }
 }

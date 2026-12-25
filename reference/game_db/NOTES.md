@@ -93,9 +93,15 @@ Por identificar: o código do Guarda-redes de Taças Internacionais, os tipos de
 
 Nomes das classes tirados da RTTI do executável de Windows. Offsets do jogador contados do início das posições.
 
-- O jogador (`ACTUAL_PLAYER`, 968 bytes) começa em -336. Em -32 tem a equipa (`TEAM`), em +264 uma cópia da data de entrada no clube, em +312 a pessoa e em +337 as flags (`0x10` = mulher).
+- O jogador (`ACTUAL_PLAYER`, 968 bytes) começa em -336. Em -32 tem a equipa (`TEAM`), em +256 a data de entrada no clube (igual à do contrato em 69% dos jogadores), em +312 a pessoa e em +337 as flags (`0x10` = mulher).
 - Quem também é treinador (`ACTUAL_PLAYER_AND_NON_PLAYER`) tem a pessoa e o contrato noutro sítio.
-- `TEAM`, 184 bytes: +8 id (o mesmo do clube no save), +48 `CLUB`, +56, +64 e +72 lista de jogadores (início, fim, capacidade; ponteiros para o início do jogador), +136 e +144 parecem ser capitão e vice-capitão, +176 tipo (0 é a equipa principal).
+- `TEAM`, 184 bytes: +8 id (o mesmo do clube no save), +48 `CLUB`, +56, +64 e +72 lista de jogadores (início, fim, capacidade; ponteiros para o início do jogador), +136 e +144 capitão e vice-capitão (ponteiros para a pessoa, 0 sem nenhum), +176 tipo (0 é a equipa principal).
+- Quem também é staff (`ACTUAL_PLAYER_AND_NON_PLAYER`) tem a pessoa, o contrato e os acordos 248 bytes mais à frente. O uid, repetido em +12 e +16 da pessoa, mostra onde ela começa.
+- Em +488 do jogador há um objeto de 32 bytes com os acordos, ou 0: +0 empréstimo (`LOAN_CONTRACT`), +8 equipa B (`B_CLUB_CONTRACT`), +16 e +24 os mesmos para o futuro. Em todos, +8 é a pessoa e +16 a equipa. Nunca está todo a zeros: sem acordos, o ponteiro é 0.
+- Emprestado: a equipa em -32 é a do empréstimo, o contrato é do dono e as duas equipas têm o jogador na lista.
+- Jogador livre: equipa e contrato a 0, em nenhuma lista. 832 têm equipa sem contrato nem lista; não se sabe o que são e a app recusa-os.
+- `CLUB`: +24 e +32 lista das equipas (início e fim), +336 finanças. `CLUB_FINANCE` nos clubes das ligas em jogo e no do utilizador, `CLUB_FINANCE_BASE` nos outros. Em +12 parece estar o saldo em libras (`i32`), por confirmar com o jogo.
+- Contrato, +195: 1 profissional, 2 amador sem salário nem cláusulas.
 - Cada jogador está na lista da sua equipa e em mais nenhuma. Os emprestados podem estar em duas, e o contrato aponta para outro clube.
 - 9 em cada 10 listas estão cheias. O editor não pede memória ao jogo: troca a lista com a de outra equipa que tenha espaço.
 

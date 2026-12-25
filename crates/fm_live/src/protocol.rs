@@ -4,12 +4,13 @@ use crate::scan::{self, MAX_RESULTS, MAX_WRITE_LEN};
 
 /// Raised whenever the commands change, so the app can spot an old module
 /// still running inside a game that was opened before an update.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Handles one line and returns the reply:
 /// `PING`, `FIND <hex> <tolerance>`, `READ <address> <len>`,
-/// `ALL <marker hex>` with every address, only asked on Windows so far,
-/// `NEAR <marker hex> <hex> <tolerance>`, `WRITE <address> <expected hex> <new hex>`.
+/// `ALL <marker hex>` with every address, `NEAR <marker hex> <hex> <tolerance>`,
+/// `WRITE <address> <expected hex> <new hex>`, and
+/// `APPLY <address>:<expected hex>:<new hex> ...`, all or none with the game stopped.
 pub fn handle(memory: &impl Memory, line: &str) -> String {
     let parts: Vec<&str> = line.split_whitespace().collect();
     let reply = match parts.as_slice() {
@@ -19,6 +20,7 @@ pub fn handle(memory: &impl Memory, line: &str) -> String {
         ["NEAR", marker, pattern, tolerance] => near(memory, marker, pattern, tolerance),
         ["READ", address, len] => read(memory, address, len),
         ["WRITE", address, expected, new] => write(memory, address, expected, new),
+        ["APPLY", changes @ ..] => apply(memory, changes),
         _ => None,
     };
     reply.unwrap_or_else(|| "ERR request".into())
@@ -67,6 +69,20 @@ fn read(memory: &impl Memory, address: &str, len: &str) -> Option<String> {
         format!("OK {}", hex::encode(&buffer))
     } else {
         "ERR read".into()
+    })
+}
+
+fn apply(memory: &impl Memory, changes: &[&str]) -> Option<String> {
+    let parse = |change: &&str| {
+        let mut parts = change.split(':');
+        let address = parse_address(parts.next()?)?;
+        let change = (address, hex::decode(parts.next()?)?, hex::decode(parts.next()?)?);
+        parts.next().is_none().then_some(change)
+    };
+    let changes = changes.iter().map(parse).collect::<Option<Vec<scan::Change>>>()?;
+    Some(match scan::apply_checked(memory, &changes) {
+        Ok(()) => "OK".into(),
+        Err(error) => format!("ERR {error:?}"),
     })
 }
 
