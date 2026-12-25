@@ -28,8 +28,8 @@ const MAX_TABLE_NAME_LEN: u32 = 64;
 const MIN_PLAYERS: usize = 1000;
 /// Personality follows the birth date, after nationality and similar fields.
 const PERSONALITY_OFFSET: usize = 18;
-/// Every person header sits this far after an unset date. Without this
-/// check, runs of zeros followed by any date look like a header.
+/// Every person header sits this far after a date, unset for nearly everyone.
+/// Without this check, runs of zeros followed by any date look like a header.
 const HEADER_MARKER_OFFSET: usize = 25;
 /// Day 1 of 1900, how the game stores a date that is not set.
 const NULL_DATE: u32 = 0x076c_0001;
@@ -319,6 +319,12 @@ fn abilities(db: &[u8], block: usize) -> Option<(u16, u16)> {
     Some((read_u16(db, pos)?, read_u16(db, pos + 2)?))
 }
 
+/// Weak players have few high attributes, so for them the end of the previous
+/// person's record, right before the block, is what tells a block from noise.
+fn follows_a_person(db: &[u8], block: usize) -> bool {
+    block.checked_sub(PREVIOUS_ID_OFFSET).is_some_and(|previous| has_person_id(db, previous))
+}
+
 fn is_block(db: &[u8], block: usize) -> bool {
     let positions = &db[block..block + POSITION_COUNT];
     let attributes = &db[block + POSITION_COUNT..block + BLOCK_LEN];
@@ -327,7 +333,7 @@ fn is_block(db: &[u8], block: usize) -> bool {
     let high = attributes.iter().filter(|&&a| a > HIGH_ATTRIBUTE).count();
     let valid_abilities = abilities(db, block)
         .is_some_and(|(ca, pa)| ca >= 1 && ca <= pa && pa <= MAX_ABILITY);
-    valid_positions && high >= MIN_HIGH_ATTRIBUTES && valid_abilities
+    valid_positions && valid_abilities && (high >= MIN_HIGH_ATTRIBUTES || follows_a_person(db, block))
 }
 
 struct Header {
@@ -341,9 +347,24 @@ struct Header {
     position: usize,
 }
 
+/// How much a header has to prove. `Known` is only for a search that cannot
+/// leave the player's own record.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Record {
+    Unknown,
+    Known,
+}
+
+fn is_header_marker(db: &[u8], pos: usize, record: Record) -> bool {
+    match record {
+        Record::Unknown => read_u32(db, pos) == Some(NULL_DATE),
+        Record::Known => read_joined(db, pos).is_some() || read_u32(db, pos) == Some(NULL_DATE),
+    }
+}
+
 /// `u32 first, 0, u32 last, 0, u32 common, 0, u32 len, name, u16 day, u16 year`.
-fn read_header(db: &[u8], pos: usize, tables: &[NameTable]) -> Option<Header> {
-    if read_u32(db, pos.checked_sub(HEADER_MARKER_OFFSET)?) != Some(NULL_DATE) {
+fn read_header(db: &[u8], pos: usize, tables: &[NameTable], record: Record) -> Option<Header> {
+    if !is_header_marker(db, pos.checked_sub(HEADER_MARKER_OFFSET)?, record) {
         return None;
     }
     if db.get(pos + 4) != Some(&0) || db.get(pos + 9) != Some(&0) || db.get(pos + 14) != Some(&0) {
@@ -353,10 +374,20 @@ fn read_header(db: &[u8], pos: usize, tables: &[NameTable]) -> Option<Header> {
     if first == PLACEHOLDER_NAME || last == PLACEHOLDER_NAME || common == PLACEHOLDER_NAME {
         return None;
     }
-    if !tables[0].contains(first)
-        || !tables[1].contains(last)
-        || (common != NO_NAME && common != first && !tables[2].contains(common))
-    {
+    let has_common = tables[2].contains(common);
+    let known = match record {
+        Record::Unknown => {
+            tables[0].contains(first)
+                && tables[1].contains(last)
+                && (common == NO_NAME || common == first || has_common)
+        }
+        // With a common name, the first or the last one can be missing.
+        Record::Known => {
+            let fits = |table: &NameTable, id| table.contains(id) || (id == NO_NAME && has_common);
+            fits(&tables[0], first) && fits(&tables[1], last)
+        }
+    };
+    if !known {
         return None;
     }
     let len = read_u32(db, pos + 15)? as usize;
@@ -392,7 +423,7 @@ fn display_name(db: &[u8], header: &Header, tables: &[NameTable]) -> Option<Stri
     if known_by_first_name(header, tables) {
         return tables[0].get(db, header.first).map(str::to_string);
     }
-    if header.common != NO_NAME {
+    if tables[2].contains(header.common) {
         return tables[2].get(db, header.common).map(str::to_string);
     }
     let first = tables[0].get(db, header.first);
@@ -423,22 +454,42 @@ fn has_person_id(db: &[u8], pos: usize) -> bool {
     matches!((read_u32(db, pos + 4), read_u32(db, pos + 8)), (Some(a), Some(b)) if a == b && a != 0)
 }
 
-fn read_gender(db: &[u8], block: usize, end: usize) -> Option<Gender> {
+/// Where the id that closes the player's own record is.
+fn find_record_end(db: &[u8], block: usize, end: usize) -> Option<usize> {
     let previous = block.checked_sub(PREVIOUS_ID_OFFSET)?;
     if !has_person_id(db, previous) {
         return None;
     }
     let id = read_u32(db, previous)?.checked_add(1)?.to_le_bytes();
     let start = block + BLOCK_LEN;
-    let found = db
-        .get(start..end)?
+    db.get(start..end)?
         .windows(id.len())
         .enumerate()
         .filter(|(_, window)| *window == id)
         .map(|(offset, _)| start + offset)
-        .find(|&pos| has_person_id(db, pos))?;
-    let female = db[found - GENDER_FLAG_OFFSET] & FEMALE_FLAG != 0;
-    Some(if female { Gender::Female } else { Gender::Male })
+        .find(|&pos| has_person_id(db, pos))
+}
+
+fn read_gender(db: &[u8], record_end: usize) -> Gender {
+    let female = db[record_end - GENDER_FLAG_OFFSET] & FEMALE_FLAG != 0;
+    if female { Gender::Female } else { Gender::Male }
+}
+
+/// Some players have a real date where nearly everyone has an unset one, and
+/// some lack a first or last name. Those are only accepted inside the
+/// player's own record, or the name could be the next person's.
+fn find_header(
+    db: &[u8],
+    start: usize,
+    end: usize,
+    record_end: Option<usize>,
+    tables: &[NameTable],
+) -> Option<Header> {
+    let search = |end, record| (start..end).find_map(|pos| read_header(db, pos, tables, record));
+    match record_end {
+        Some(end) => search(end, Record::Unknown).or_else(|| search(end, Record::Known)),
+        None => search(end, Record::Unknown),
+    }
 }
 
 fn read_player(db: &[u8], block: usize, limit: usize, reference: &Reference) -> Option<Player> {
@@ -449,7 +500,8 @@ fn read_player(db: &[u8], block: usize, limit: usize, reference: &Reference) -> 
     let (current_ability, potential_ability) = abilities(db, block)?;
     let scan_start = block + BLOCK_LEN;
     let scan_end = limit.min(scan_start + MAX_HEADER_GAP);
-    let header = (scan_start..scan_end).find_map(|pos| read_header(db, pos, tables))?;
+    let record_end = find_record_end(db, block, scan_end);
+    let header = find_header(db, scan_start, scan_end, record_end, tables)?;
     let raw_value = read_u32(db, block + BLOCK_LEN)?;
     let club_id = read_u32(db, block.checked_sub(CLUB_OFFSET)?)?;
     let contract = find_contract(db, scan_start..header.position, club_id, reference.euro_rate);
@@ -459,7 +511,7 @@ fn read_player(db: &[u8], block: usize, limit: usize, reference: &Reference) -> 
         birth_year: header.birth_date.year,
         birth_date: header.birth_date,
         age: 0,
-        gender: read_gender(db, block, scan_end),
+        gender: record_end.map(|end| read_gender(db, end)),
         height_cm: if HEIGHT_RANGE.contains(&height_cm) { height_cm } else { 0 },
         nation_id: header.nation_id,
         club_id,
@@ -655,6 +707,57 @@ mod tests {
     fn leaves_the_gender_out_when_the_record_end_is_not_the_players() {
         assert_eq!(gender_of(0x1040_1000, 502), None);
         assert_eq!(parse_players(&database(&[player_record(146, 155, NO_NAME)]))[0].gender, None);
+    }
+
+    /// The record of one player, between the end of the previous person's
+    /// record and its own.
+    fn closed_record(record: Vec<u8>) -> Vec<u8> {
+        let mut closed = record_end(0, 500, 0xee00_1234);
+        closed.extend(&record[1..]);
+        closed.extend(record_end(0, 501, 0xee00_1235));
+        closed
+    }
+
+    fn replace(record: &mut [u8], old: &[u8], new: &[u8]) {
+        let at = record.windows(old.len()).position(|window| window == old).unwrap();
+        record[at..at + new.len()].copy_from_slice(new);
+    }
+
+    #[test]
+    fn reads_weak_players_only_after_another_person() {
+        let mut weak = player_record(40, 45, NO_NAME);
+        replace(&mut weak, &[50; ATTRIBUTE_COUNT], &[15; ATTRIBUTE_COUNT]);
+        assert!(parse_players(&database(std::slice::from_ref(&weak))).is_empty());
+        let players = parse_players(&database(&[closed_record(weak)]));
+        assert_eq!(players.len(), 1);
+        assert_eq!((players[0].name.as_str(), players[0].current_ability), ("Anatolii Trubin", 40));
+    }
+
+    #[test]
+    fn reads_the_name_after_a_real_date() {
+        let mut dated = player_record(146, 155, NO_NAME);
+        let date = [(245u16 | 9 << 9).to_le_bytes(), 2028u16.to_le_bytes()].concat();
+        replace(&mut dated, &NULL_DATE.to_le_bytes(), &date);
+        assert!(parse_players(&database(std::slice::from_ref(&dated))).is_empty());
+        let players = parse_players(&database(&[closed_record(dated)]));
+        assert_eq!(players[0].name, "Anatolii Trubin");
+    }
+
+    #[test]
+    fn reads_players_with_only_a_common_name() {
+        let record = closed_record(named_record(146, 155, NO_NAME, 1, 1));
+        assert_eq!(parse_players(&database(&[record]))[0].name, "Otamendi");
+        let record = closed_record(named_record(146, 155, NO_NAME, NO_NAME, 1));
+        assert!(parse_players(&database(&[record])).is_empty());
+    }
+
+    #[test]
+    fn never_takes_the_name_of_the_next_person() {
+        let mut nameless = player_record(146, 155, NO_NAME);
+        let header = [1u32.to_le_bytes().as_slice(), &[0], &2u32.to_le_bytes()].concat();
+        replace(&mut nameless, &header, &[0; 4]);
+        let next = player_record(146, 155, NO_NAME)[8 + 24 + BLOCK_LEN..].to_vec();
+        assert!(parse_players(&database(&[closed_record(nameless), next])).is_empty());
     }
 
     #[test]

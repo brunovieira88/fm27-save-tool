@@ -137,3 +137,11 @@ Fica 18 bytes depois da data de nascimento: Adaptabilidade, Ambição, Lealdade,
 Ordem deduzida por estatística e jogadores conhecidos. Cerca de 2% dos jogadores têm valores fora do intervalo.
 
 Confirmados por dados: Mbappé 192/197, Haaland 187/195, Trubin 146/155, Otamendi 138/159, Pavlidis 150/158.
+
+## Fronteiras do registo de um jogador no save
+
+- O registo de cada pessoa acaba em `u32 id, u32 uid, u32 uid`. O bloco de posições e atributos do jogador seguinte começa **43 bytes** depois desse `id`, e o registo dele fecha com `id + 1`. É a forma segura de reconhecer jogadores: não depende dos atributos, que nos mais fracos são quase todos baixos.
+- 25 bytes antes dos nomes há uma data. Está vazia (`0x076c0001`) em quase todos; em cerca de 100 jogadores por save é uma data real, com bits extra acima dos 9 do dia. O significado não é conhecido.
+- Com alcunha, o primeiro ou o último nome podem ser `0xffffffff`.
+- O nome só pode ser procurado até ao fim do próprio registo. Sem esse limite, apanha-se o nome da pessoa seguinte.
+- Medido no save do Freiburg: 150 291 jogadores, contra 140 588 com as regras antigas.
