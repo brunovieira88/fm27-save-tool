@@ -3,6 +3,7 @@
 mod contract;
 mod live;
 mod nations;
+mod squad;
 mod transfer;
 mod undo;
 
@@ -18,6 +19,7 @@ use fm_save::{
     GameDate, Gender, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
     STAT_WAGE,
 };
+use live::roster::{RosterEdit, RosterGroup, RosterPlayer};
 use live::{LiveChange, LiveEdit, LiveError, LivePlayer, LiveSession, RestoreResult, TransferRequest, TransferResult};
 use nations::nation_name;
 use serde::{Deserialize, Serialize};
@@ -585,6 +587,8 @@ struct LiveStatus {
     supported: bool,
     /// Nobody has tried transfers in the macOS version of the game yet.
     transfers_untested: bool,
+    /// Shirt numbers and registrations are only known in the Windows version.
+    squads_supported: bool,
 }
 
 #[tauri::command]
@@ -597,6 +601,7 @@ async fn live_status() -> Result<LiveStatus, ApiError> {
             game_running: game_is_running(),
             supported: cfg!(any(target_os = "macos", windows)),
             transfers_untested: cfg!(target_os = "macos"),
+            squads_supported: cfg!(windows),
         }
     })
     .await
@@ -670,6 +675,71 @@ async fn live_transfer(
     spawn_blocking(move || live::transfer(&session, &request, today).map_err(ApiError::from))
         .await
         .map_err(|_| internal_error())?
+}
+
+#[derive(Debug, Serialize)]
+struct SquadPlayer {
+    #[serde(flatten)]
+    live: RosterPlayer,
+    /// The same person in the open save.
+    player: Option<PlayerView>,
+}
+
+#[derive(Debug, Serialize)]
+struct SquadView {
+    players: Vec<SquadPlayer>,
+    groups: Vec<RosterGroup>,
+}
+
+fn known_players(loaded: Option<&LoadedPlayers>, players: Vec<RosterPlayer>) -> Vec<SquadPlayer> {
+    let wanted: HashSet<u32> = players.iter().map(|player| player.uid).collect();
+    let known: HashMap<u32, &Player> = loaded
+        .into_iter()
+        .flat_map(|loaded| &loaded.players)
+        .filter_map(|entry| Some((entry.player.uid?, &entry.player)))
+        .filter(|(uid, _)| wanted.contains(uid))
+        .collect();
+    players
+        .into_iter()
+        .map(|live| SquadPlayer { player: known.get(&live.uid).map(|&player| player.into()), live })
+        .collect()
+}
+
+#[tauri::command]
+async fn live_squad(
+    team: u32,
+    store: State<'_, PlayerStore>,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<SquadView, ApiError> {
+    let candidates = learning_blocks(&store);
+    let loaded = store.current();
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        let found = live::roster::roster(&session, team, &candidates)?;
+        let players = known_players(loaded.as_deref(), found.players);
+        Ok(SquadView { players, groups: found.groups })
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_squad_apply(
+    edit: RosterEdit,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<(), ApiError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        live::roster::edit_roster(&session, &edit).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())?
 }
 
 /// Euros per pound in the open save.
@@ -787,6 +857,8 @@ fn main() {
             live_locate,
             live_apply,
             live_transfer,
+            live_squad,
+            live_squad_apply,
             live_changes,
             live_restore,
             recommend_ability

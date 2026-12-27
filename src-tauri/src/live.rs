@@ -1,3 +1,5 @@
+pub mod roster;
+
 use std::any::Any;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -10,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::contract::{self, Layout, Values};
 use crate::transfer::{self, Need, Placement, Squads, Team};
 use crate::undo::{
-    self, Change, ContractChange, Payment, Signing, Snapshot, TransferChange, UndoLog,
+    self, Change, ContractChange, Payment, Signing, Snapshot, SquadChange, TransferChange, UndoLog,
 };
 
 const STEAM_APP_ID: &str = "4530370";
@@ -54,6 +56,7 @@ pub enum LiveError {
     CannotPause,
     NoAmateur,
     BadFee,
+    NumberTaken,
 }
 
 impl LiveError {
@@ -76,6 +79,7 @@ impl LiveError {
             Self::CannotPause => "live_cannot_pause",
             Self::NoAmateur => "live_no_amateur",
             Self::BadFee => "live_bad_fee",
+            Self::NumberTaken => "live_number_taken",
         }
     }
 }
@@ -640,6 +644,9 @@ fn is_current(client: &mut Client, marker: &[u8], change: &Change) -> bool {
             !transfer.teams.is_empty()
                 && transfer.teams.iter().all(|&(team, id)| read_team_id(client, team) == Ok(id))
         })
+        && change.squad.registrations.iter().all(|registration| {
+            read_team_id(client, registration.team) == Ok(registration.team_id)
+        })
 }
 
 /// The changes that can still be undone. The others are dropped from the log,
@@ -835,6 +842,7 @@ fn apply_with(
         applied: after.clone(),
         contract,
         transfer: None,
+        squad: SquadChange::default(),
     };
     session.record(&pid, &marker, change)?;
     write_state(client, address, &live, &after)?;
@@ -1529,6 +1537,7 @@ fn transfer_with(
         applied: state,
         contract: None,
         transfer: Some(transfer),
+        squad: SquadChange::default(),
     };
     let before = session.log()?;
     session.record(&pid, &marker, change)?;
@@ -1696,6 +1705,7 @@ fn restore_change(
         Some(transfer) if needs_move(client, change.address, transfer)? => Some(transfer),
         _ => None,
     };
+    roster::restore(client, session, pid, marker, change.address)?;
     write_state(client, change.address, &live, &target)?;
     apply_writes(client, &contract)?;
     if let Some(transfer) = moved {
@@ -1737,6 +1747,8 @@ fn restore_with(
 
 #[cfg(test)]
 mod tests {
+    mod roster_edits;
+
     use super::*;
     use crate::contract::tests::{clause, object as contract_object};
     use fm_live::memory::Region;

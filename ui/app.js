@@ -10,6 +10,40 @@ const TEXT = {
     liveOn: "Editor ligado",
     edit: "Editar",
     transfer: "Transferir",
+    squad: "Plantel",
+    squadClub: "Clube",
+    squadHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. Podes mudar números e inscrições em qualquer altura, mesmo fora dos prazos.",
+    squadLoading: "A ler o plantel no jogo…",
+    squadEmpty: "Este clube não tem jogadores no jogo.",
+    squadNoGroups: "Este clube não tem competições com inscrição neste momento.",
+    squadPlayer: "Jogador",
+    squadNumber: "Número",
+    squadOtherTeam: "outra equipa do clube",
+    squadApplied: "Plantel alterado no jogo. Sai do ecrã do plantel e volta a entrar para o veres.",
+    squadChanges: (count) => (count === 1 ? "1 jogador alterado" : `${count} jogadores alterados`),
+    numberTaken: (number, name) => `O ${number} é de ${name}.`,
+    tradeNumbers: "Trocar os dois",
+    overLimit: (group, limit) => `${group}: mais de ${limit} inscritos. O jogo pode não aceitar esta lista.`,
+    registerIn: (name, group) => `${name}: inscrito em ${group}`,
+    squadGroups: {
+      0: "UEFA",
+      2: "CONMEBOL",
+      3: "Champions Asiática Elite",
+      8: "Competições nacionais",
+      9: "Champions Asiática Dois",
+      10: "Challenge League Asiática",
+      18: "África",
+      23: "CONCACAF",
+      27: "Mundial de Clubes",
+      43: "Champions Feminina",
+      44: "Taça Intercontinental",
+      45: "CONCACAF Feminina",
+      46: "Champions Asiática Feminina",
+      47: "Champions Africana Feminina",
+      48: "Taça da Europa Feminina",
+      49: "Libertadores Feminina",
+      50: "Taça dos Campeões Feminina da FIFA",
+    },
     transferTo: "Clube de destino",
     transferRoute: (from, to) => `${from} → ${to ?? "…"}`,
     transferHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. O contrato mantém-se e podes editá-lo depois. O valor sai do saldo do novo clube, que pode ficar negativo, e entra no do clube a que o jogador pertence. Um empréstimo termina e um acordo com outro clube é anulado. O jogo não cria notícia nem histórico. Se o jogador sai do teu clube, revê a tática.",
@@ -144,8 +178,9 @@ const TEXT = {
       live_other_gender: "Esse clube não é do mesmo género do jogador. Nada foi alterado.",
       live_same_club: "O jogador já está nesse clube.",
       live_club_not_found: "Clube não encontrado no jogo. Confirma se a carreira aberta é a deste save.",
-      live_no_room: "Não há espaço no plantel desse clube. Nada foi alterado.",
-      live_cannot_pause: "Não foi possível parar o jogo para transferir. Nada foi alterado.",
+      live_number_taken: "Esse número já é de outro jogador do clube. Nada foi alterado.",
+      live_no_room: "Não há espaço na memória do jogo para esta alteração. Nada foi alterado.",
+      live_cannot_pause: "Não foi possível parar o jogo para fazer a alteração. Nada foi alterado.",
       not_a_save: "Este ficheiro não é um save do FM27.",
       unknown_format: "Formato de save desconhecido.",
       corrupted: "Save danificado. Grava de novo no jogo.",
@@ -165,6 +200,40 @@ const TEXT = {
     liveOn: "Editor connected",
     edit: "Edit",
     transfer: "Transfer",
+    squad: "Squad",
+    squadClub: "Club",
+    squadHint: "Save a copy of the career first and leave the game on one screen, without advancing days. Numbers and registrations can be changed at any time, even outside the windows.",
+    squadLoading: "Reading the squad in the game…",
+    squadEmpty: "This club has no players in the game.",
+    squadNoGroups: "This club has no competitions with registration right now.",
+    squadPlayer: "Player",
+    squadNumber: "Number",
+    squadOtherTeam: "another team of the club",
+    squadApplied: "Squad changed in the game. Leave the squad screen and open it again to see it.",
+    squadChanges: (count) => (count === 1 ? "1 player changed" : `${count} players changed`),
+    numberTaken: (number, name) => `${number} belongs to ${name}.`,
+    tradeNumbers: "Swap them",
+    overLimit: (group, limit) => `${group}: more than ${limit} registered. The game may not accept this list.`,
+    registerIn: (name, group) => `${name}: registered for ${group}`,
+    squadGroups: {
+      0: "UEFA",
+      2: "CONMEBOL",
+      3: "AFC Champions League Elite",
+      8: "Domestic competitions",
+      9: "AFC Champions League Two",
+      10: "AFC Challenge League",
+      18: "Africa",
+      23: "CONCACAF",
+      27: "Club World Cup",
+      43: "Women's Champions League",
+      44: "Intercontinental Cup",
+      45: "CONCACAF Women",
+      46: "AFC Women's Champions League",
+      47: "CAF Women's Champions League",
+      48: "Women's Europa Cup",
+      49: "Copa Libertadores Femenina",
+      50: "FIFA Women's Champions Cup",
+    },
     transferTo: "New club",
     transferRoute: (from, to) => `${from} → ${to ?? "…"}`,
     transferHint: "Save a copy of the career first and leave the game on one screen, without advancing days. The contract stays and can be edited afterwards. The fee leaves the new club's balance, which can go negative, and goes to the club that owns the player. A loan ends and an agreement with another club is cancelled. The game adds no news or history. If the player leaves your club, check your tactics.",
@@ -299,8 +368,9 @@ const TEXT = {
       live_other_gender: "That club is not of the player's gender. Nothing was changed.",
       live_same_club: "The player is already at that club.",
       live_club_not_found: "Club not found in the game. Check that the open career is the one in this save.",
-      live_no_room: "There is no room in that club's squad. Nothing was changed.",
-      live_cannot_pause: "The game could not be stopped for the transfer. Nothing was changed.",
+      live_number_taken: "Another player at the club has that number. Nothing was changed.",
+      live_no_room: "The game has no room in memory for this change. Nothing was changed.",
+      live_cannot_pause: "The game could not be stopped for the change. Nothing was changed.",
       not_a_save: "This file is not an FM27 save.",
       unknown_format: "Unknown save format.",
       corrupted: "Damaged save. Save again in the game.",
@@ -335,6 +405,7 @@ const STAT_WAGE = 67;
 const STAT_NAME = 68;
 const MAX_FEE = 2_000_000_000;
 const MAX_CLUB_SUGGESTIONS = 20;
+const MAX_SHIRT_NUMBER = 99;
 const LIVE_POLL_MS = 3000;
 const LIVE_POLL_ATTEMPTS = 60;
 const MIN_ABILITY = 1;
@@ -398,6 +469,10 @@ let shownPlayers = 0;
 let clubs = [];
 let destinations = [];
 let transfersUntested = false;
+let squadsSupported = false;
+// The club last opened in the squad screen.
+let squadClub = null;
+let squadTurn = 0;
 // Euros per pound in the open save, when known.
 let euroRate = null;
 let liveConnected = false;
@@ -1060,6 +1135,245 @@ async function transferPlayer(player, club, fee) {
   notify(text.transferred(club.name) + (released ? text.releasedPlayer(released) : ""));
 }
 
+// What the form holds for one player, next to what the game has.
+function squadDraft({ player, ...live }) {
+  return {
+    live,
+    player,
+    name: player?.name ?? live.name ?? "–",
+    key: player ? playerKey(player) : `uid:${live.uid}`,
+    number: live.number,
+    registered: new Set(live.registered),
+  };
+}
+
+function numberChanged(draft) {
+  return draft.number !== draft.live.number;
+}
+
+function registrationChanges(draft, groups) {
+  return groups
+    .map(({ id }) => ({ group: id, registered: draft.registered.has(id) }))
+    .filter(({ group: id, registered }) => registered !== draft.live.registered.includes(id));
+}
+
+function squadEdits({ drafts, groups }) {
+  return drafts
+    .map((draft) => ({ draft, registrations: registrationChanges(draft, groups) }))
+    .filter(({ draft, registrations }) => numberChanged(draft) || registrations.length)
+    .map(({ draft, registrations }) => ({
+      key: draft.key,
+      name: draft.name,
+      address: draft.live.address,
+      uid: draft.live.uid,
+      number: numberChanged(draft) ? { before: draft.live.number, after: draft.number } : null,
+      registrations,
+    }));
+}
+
+function numberHolder(drafts, draft) {
+  if (draft.number === null || !numberChanged(draft)) return undefined;
+  return drafts.find((other) => other !== draft && other.number === draft.number);
+}
+
+function groupName(id) {
+  return text.squadGroups[id] ?? text.code(id);
+}
+
+// The other player gets the number this one has in the game. If someone else
+// took it meanwhile, that player stays without one.
+function tradeNumbers(drafts, draft, holder) {
+  const free = !drafts.some((other) => other !== draft && other !== holder && other.number === draft.live.number);
+  holder.number = free ? draft.live.number : null;
+}
+
+function showSquadState(form) {
+  const { drafts, groups, notes, apply, counts } = form;
+  const messages = [];
+  let valid = true;
+  for (const draft of drafts) {
+    const { input } = draft;
+    if (!input) continue;
+    const holder = numberHolder(drafts, draft);
+    if (document.activeElement !== input) input.value = draft.number ?? "";
+    input.classList.toggle("changed", numberChanged(draft) && !draft.invalid);
+    input.classList.toggle("invalid", Boolean(holder) || draft.invalid);
+    if (draft.invalid) valid = false;
+    if (!holder) continue;
+    valid = false;
+    // Two players typed the same new number: only one of them can trade.
+    const message = make("p", `${text.numberTaken(draft.number, holder.name)} `, "meta");
+    if (!numberChanged(holder)) {
+      message.append(titleButton(text.tradeNumbers, () => {
+        tradeNumbers(drafts, draft, holder);
+        showSquadState(form);
+      }));
+    }
+    messages.push(message);
+  }
+  for (const { id, limit } of groups) {
+    const count = drafts.filter((draft) => draft.registered.has(id)).length;
+    const over = limit !== null && count > limit;
+    counts.get(id).textContent = limit === null ? count : `${count}/${limit}`;
+    counts.get(id).classList.toggle("over", over);
+    if (over) messages.push(make("p", text.overLimit(groupName(id), limit), "meta"));
+  }
+  const edits = squadEdits(form);
+  if (edits.length) messages.push(make("p", text.squadChanges(edits.length), "meta"));
+  notes.replaceChildren(...messages);
+  apply.disabled = !valid || edits.length === 0;
+}
+
+function numberCell(form, draft) {
+  const cell = make("td");
+  if (!draft.live.canHaveNumber) {
+    cell.textContent = "–";
+    return cell;
+  }
+  const input = make("input", undefined, "edit-input");
+  input.type = "number";
+  input.min = 1;
+  input.max = MAX_SHIRT_NUMBER;
+  input.value = draft.number ?? "";
+  input.setAttribute("aria-label", `${draft.name}: ${text.squadNumber}`);
+  input.addEventListener("input", () => {
+    const number = Number(input.value);
+    draft.invalid = !input.validity.valid || (input.value !== "" && !validNumber(number, 1, MAX_SHIRT_NUMBER));
+    if (!draft.invalid) draft.number = input.value === "" ? null : number;
+    showSquadState(form);
+  });
+  draft.input = input;
+  cell.append(input);
+  return cell;
+}
+
+function registrationCell(form, draft, id) {
+  const cell = make("td");
+  const box = make("input");
+  box.type = "checkbox";
+  box.checked = draft.registered.has(id);
+  box.setAttribute("aria-label", text.registerIn(draft.name, groupName(id)));
+  box.addEventListener("change", () => {
+    if (box.checked) draft.registered.add(id);
+    else draft.registered.delete(id);
+    showSquadState(form);
+  });
+  cell.append(box);
+  return cell;
+}
+
+function squadTable(form) {
+  const table = make("table", undefined, "squad");
+  const head = make("tr");
+  head.append(make("th", text.squadPlayer), make("th", text.squadNumber));
+  for (const { id } of form.groups) {
+    const count = make("span", "", "squad-count");
+    form.counts.set(id, count);
+    const cell = make("th", groupName(id));
+    cell.append(count);
+    head.append(cell);
+  }
+  const rows = form.drafts.map((draft) => {
+    const row = make("tr");
+    const name = make("td", draft.name);
+    if (!draft.live.inTeam) name.append(make("span", ` ${text.squadOtherTeam}`, "squad-note"));
+    row.append(name, numberCell(form, draft), ...form.groups.map(({ id }) => registrationCell(form, draft, id)));
+    return row;
+  });
+  const [header, body] = [make("thead"), make("tbody")];
+  header.append(head);
+  body.append(...rows);
+  table.append(header, body);
+  return table;
+}
+
+function compareDrafts(a, b) {
+  if (a.live.inTeam !== b.live.inTeam) return a.live.inTeam ? -1 : 1;
+  const number = (draft) => draft.live.number ?? MAX_SHIRT_NUMBER + 1;
+  return number(a) - number(b) || a.name.localeCompare(b.name, lang);
+}
+
+async function applySquad(club, form, area) {
+  const controls = area.querySelectorAll("input, button");
+  controls.forEach((control) => { control.disabled = true; });
+  form.apply.textContent = text.applying;
+  try {
+    await invoke("live_squad_apply", { edit: { team: club.team, players: squadEdits(form) } });
+  } catch (error) {
+    controls.forEach((control) => { control.disabled = false; });
+    form.apply.textContent = text.apply;
+    showSquadState(form);
+    throw error;
+  }
+  await refreshChanges();
+  await loadSquad(club, area);
+  notify(text.squadApplied);
+}
+
+async function loadSquad(club, area) {
+  const turn = ++squadTurn;
+  area.replaceChildren(make("p", text.squadLoading, "meta"));
+  let found;
+  try {
+    found = await invoke("live_squad", { team: club.team });
+  } catch (error) {
+    if (turn === squadTurn) area.replaceChildren();
+    throw error;
+  }
+  if (turn !== squadTurn) return;
+  const { players, groups } = found;
+  if (!players.length) {
+    area.replaceChildren(make("p", text.squadEmpty, "meta"));
+    return;
+  }
+  const apply = make("button", text.apply, "primary");
+  apply.type = "button";
+  const form = { drafts: players.map(squadDraft).sort(compareDrafts), groups, apply, notes: make("div"), counts: new Map() };
+  apply.addEventListener("click", () => applySquad(club, form, area).catch(fail));
+  const actions = make("div", undefined, "edit-actions squad-actions");
+  actions.append(apply, form.notes);
+  const empty = groups.length ? [] : [make("p", text.squadNoGroups, "meta")];
+  area.replaceChildren(...empty, squadTable(form), actions);
+  showSquadState(form);
+}
+
+function openSquad() {
+  // Keeps a new search from replacing the screen, like an open editor does.
+  editing = { squad: true };
+  document.querySelector(".row[aria-current]")?.removeAttribute("aria-current");
+  notify(null);
+  const list = make("datalist");
+  list.id = "squad-clubs";
+  const input = make("input", undefined, "transfer-club");
+  input.type = "search";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.placeholder = text.squadClub;
+  input.setAttribute("aria-label", text.squadClub);
+  input.setAttribute("list", list.id);
+  const area = make("div");
+  let shown = null;
+  const choose = () => {
+    list.replaceChildren(...clubSuggestions(destinations.map((club) => club.name), input.value).map((name) => new Option("", name)));
+    const typed = plainText(input.value.trim());
+    const matches = destinations.filter((club) => plainText(club.name) === typed);
+    const club = matches.find((match) => match.female === (gender === "female")) ?? matches[0];
+    if (!club || club === shown) return;
+    shown = club;
+    squadClub = club.name;
+    loadSquad(club, area).catch((error) => {
+      shown = null;
+      fail(error);
+    });
+  };
+  input.addEventListener("input", choose);
+  el("detail").replaceChildren(make("h1", text.squad), make("p", text.squadHint, "meta"), input, list, area);
+  el("detail").scrollTop = 0;
+  input.value = squadClub ?? currentPlayer?.club ?? "";
+  choose();
+  if (!shown) input.focus();
+}
+
 function showChanges() {
   el("undo-all").textContent = text.restoreAll(changes.size);
   el("undo-all").hidden = changes.size === 0;
@@ -1095,7 +1409,9 @@ async function restore(address) {
   try {
     const result = await invoke("live_restore", { address });
     await refreshChanges();
+    const inSquad = editing?.squad;
     showRestored(result.restored);
+    if (inSquad) openSquad();
     notify(result.failed ? text.restoreFailed(result.failed) : text.restored);
   } finally {
     el("undo-all").disabled = false;
@@ -1106,6 +1422,7 @@ function showLive() {
   el("live").hidden = liveSupported === false;
   el("live").textContent = liveConnected ? text.liveOn : text.liveStart;
   el("live").disabled = liveConnected;
+  el("squad").hidden = !liveConnected || !squadsSupported;
   if (currentPlayer && !editing) showPlayer(currentPlayer);
 }
 
@@ -1114,6 +1431,7 @@ async function checkLive() {
   if (status.supported !== liveSupported) {
     liveSupported = status.supported;
     transfersUntested = status.transfersUntested;
+    squadsSupported = status.squadsSupported;
     showLive();
   }
   if (status.outdated) fail({ code: "live_outdated" });
@@ -1542,6 +1860,8 @@ async function start() {
     checkLive().catch(() => {});
   });
   el("live").addEventListener("click", () => startLive().catch(fail));
+  el("squad").textContent = text.squad;
+  el("squad").addEventListener("click", openSquad);
   el("undo-all").addEventListener("click", () => restore(null).catch(fail));
   showLive();
   checkLive().catch(() => {});

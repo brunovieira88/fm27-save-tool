@@ -105,6 +105,19 @@ Nomes das classes tirados da RTTI do executável de Windows. Offsets do jogador 
 - Cada jogador está na lista da sua equipa e em mais nenhuma. Os emprestados podem estar em duas, e o contrato aponta para outro clube.
 - 9 em cada 10 listas estão cheias. O editor não pede memória ao jogo: troca a lista com a de outra equipa que tenha espaço.
 
+## Números e inscrições na memória
+
+Offsets contados das posições. Em quem também é da equipa técnica, os ponteiros da pessoa ficam 248 bytes à frente.
+
+- **Número da camisola:** byte `+93` do contrato, `255` sem número. O jogo só escreve esse byte. Vale o primeiro contrato com o clube, por esta ordem: principal, empréstimo, equipa B. Ignora os de tipo 5 (byte `+195`), que são para o futuro. Um emprestado usa o número do empréstimo.
+- Não há números repetidos no clube inteiro, com todas as equipas: 0 casos em 1299 clubes.
+- **Lista de estados do jogador:** ponteiro em `+432`, para `{início, fim, capacidade}` com entradas de 16 bytes. Nenhuma lista é partilhada.
+- **Inscrição:** entrada `[TEAM* 8 bytes, 00 00 04, tipo, grupo, 00 00 ff]`. Tipo 25 inscrito, 26 só em parte, 27 terminada, 56 acabada. Para inscrever, o jogo reaproveita a entrada da mesma equipa e grupo ou junta uma. Para tirar, troca-a com a última. Não mexe em contadores.
+- Sem espaço na lista, a app troca o buffer com o de outro jogador, como faz com os plantéis.
+- **Grupos:** 0 UEFA, 2 CONMEBOL, 3, 9 e 10 Ásia, 8 competições nacionais, 18 África, 23 CONCACAF, 27 Mundial de Clubes, 44 Taça Intercontinental, 43 e 45 a 50 competições femininas. Os 11, 15, 19, 21, 51 e 255 ficam de fora: são marcas internas, seleções ou não estão confirmados.
+- **Limite nacional:** `TEAM+80` divisão, `+0xb0` `ACTUAL_COMP`, `[[+0x370]+0x1e0]+0x60` lista de regras, índice no byte `+0x31`. Na regra, grupo no byte `+0x125` e limite no byte `+240`, `99` sem limite.
+- No grupo 8, quando o byte `TEAM+0x28` é 0, o jogo limpa a data dos totais da equipa (`TEAM_DIVISION_SQUAD_SELECTION_TOTAL…`, `+0x1c`), na lista em `CLUB+0xb0`. A app faz o mesmo.
+
 ## Capacidade recomendada
 
 O jogo calcula-a por posição, com pesos por atributo. A app ajusta um modelo por grupo de posições aos jogadores do save, com custo extra acima de 16 e número de posições naturais. Erro médio de 1,8 pontos em jogadores fora do treino.
