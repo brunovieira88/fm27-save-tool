@@ -5,6 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::contract;
+use crate::squad::Entry;
 use crate::transfer::Placement;
 
 /// Bytes that may differ from what was recorded, for values the game changed
@@ -63,6 +64,36 @@ pub struct TransferChange {
     pub teams: Vec<(u64, u32)>,
 }
 
+/// A shirt number, as the byte in the contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NumberChange {
+    pub contract: u64,
+    pub original: u8,
+    pub applied: u8,
+}
+
+/// What a player's statuses said about one registration, before and after.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegistrationChange {
+    pub team: u64,
+    pub team_id: u32,
+    pub group: u8,
+    pub original: Vec<Entry>,
+    pub applied: Vec<Entry>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SquadChange {
+    pub number: Option<NumberChange>,
+    pub registrations: Vec<RegistrationChange>,
+}
+
+impl SquadChange {
+    fn is_empty(&self) -> bool {
+        self.number.is_none() && self.registrations.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Change {
     pub key: String,
@@ -79,11 +110,16 @@ pub struct Change {
     pub contract: Option<ContractChange>,
     #[serde(default)]
     pub transfer: Option<TransferChange>,
+    #[serde(default)]
+    pub squad: SquadChange,
 }
 
 impl Change {
     fn changes_something(&self) -> bool {
-        self.original != self.applied || self.contract.is_some() || self.transfer.is_some()
+        self.original != self.applied
+            || self.contract.is_some()
+            || self.transfer.is_some()
+            || !self.squad.is_empty()
     }
 }
 
@@ -124,6 +160,27 @@ fn record_transfer(known: &mut Option<TransferChange>, change: Option<TransferCh
         || original.squads != applied.squads
         || original.contract_team != applied.contract_team;
     *known = (moved || !change.payments.is_empty()).then_some(change);
+}
+
+/// Keeps the first number and registrations, and what the last edits applied.
+fn record_squad(known: &mut SquadChange, change: SquadChange) {
+    if let Some(change) = change.number {
+        known.number = match known.number.take() {
+            Some(first) if first.contract == change.contract => {
+                Some(NumberChange { applied: change.applied, ..first })
+            }
+            _ => Some(change),
+        };
+    }
+    for change in change.registrations {
+        let same = |known: &&mut RegistrationChange| (known.team, known.group) == (change.team, change.group);
+        match known.registrations.iter_mut().find(same) {
+            Some(first) => first.applied = change.applied,
+            None => known.registrations.push(change),
+        }
+    }
+    known.number.take_if(|number| number.original == number.applied);
+    known.registrations.retain(|registration| registration.original != registration.applied);
 }
 
 /// What was changed in one run of the game. Addresses mean nothing in another
@@ -176,6 +233,7 @@ impl UndoLog {
                 applied.peak = merged(applied.peak, before.peak, after.peak);
                 record_contract(&mut known.contract, change.contract);
                 record_transfer(&mut known.transfer, change.transfer);
+                record_squad(&mut known.squad, change.squad);
             }
             None => {
                 let mut change = change;
@@ -231,6 +289,7 @@ mod tests {
             applied,
             contract: None,
             transfer: None,
+            squad: SquadChange::default(),
         }
     }
 
@@ -260,6 +319,30 @@ mod tests {
         assert_eq!(log.changes.len(), 1);
         assert_eq!(log.changes[0].contract, None);
         assert_eq!(log.changes[0].transfer, None);
+        assert_eq!(log.changes[0].squad, SquadChange::default());
+    }
+
+    fn squad_change(number: (u8, u8), registration: (Vec<Entry>, Vec<Entry>)) -> Change {
+        let mut change = change(0x1000, snapshot(60, 150), snapshot(60, 150));
+        let (original, applied) = number;
+        change.squad.number = Some(NumberChange { contract: 0x5000, original, applied });
+        let (original, applied) = registration;
+        let registration = RegistrationChange { team: 0x7000, team_id: 1, group: 8, original, applied };
+        change.squad.registrations.push(registration);
+        change
+    }
+
+    #[test]
+    fn keeps_the_first_number_and_registration_across_edits() {
+        let entry = vec![Entry([1; 16])];
+        let mut log = UndoLog::for_game("1".into(), vec![1; 8]);
+        log.record(squad_change((10, 7), (entry.clone(), Vec::new())));
+        log.record(squad_change((7, 9), (Vec::new(), entry.clone())));
+        let squad = &log.changes[0].squad;
+        assert_eq!(squad.number, Some(NumberChange { contract: 0x5000, original: 10, applied: 9 }));
+        assert!(squad.registrations.is_empty());
+        log.record(squad_change((9, 10), (entry.clone(), entry)));
+        assert!(log.changes.is_empty());
     }
 
     fn moved(from: u64, to: u64) -> Change {

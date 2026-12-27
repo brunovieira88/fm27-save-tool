@@ -35,7 +35,7 @@ pub const CURRENT_AGREEMENTS: usize = 2;
 pub const TEAM_LEN: usize = 184;
 /// The team's id, the same the save uses for a player's club.
 pub const TEAM_ID_OFFSET: usize = 8;
-const TEAM_CLUB_OFFSET: usize = 48;
+pub const TEAM_CLUB_OFFSET: usize = 48;
 const TEAM_PLAYERS_OFFSET: usize = 56;
 /// Pointers to the captain and the vice-captain, empty without one.
 pub const TEAM_CAPTAINS_OFFSET: u64 = 136;

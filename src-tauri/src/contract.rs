@@ -22,7 +22,7 @@ pub const JOINED_OFFSET: usize = 76;
 /// statuses that often differ, and stay as they are.
 const STATUS_OFFSET: usize = 84;
 const MAX_STATUS: u8 = 30;
-const TYPE_OFFSET: usize = 195;
+pub const TYPE_OFFSET: usize = 195;
 const PROFESSIONAL: u8 = 1;
 const AMATEUR: u8 = 2;
 /// The last day of June, when most contracts end.
