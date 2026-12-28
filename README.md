@@ -8,7 +8,7 @@
 
 <p>
   <a href="https://github.com/brunovieira88/fm27-save-tool/releases/latest">
-    <img src="https://img.shields.io/badge/DOWNLOAD-Windows%20installer-248A3D?style=for-the-badge&labelColor=1D1D1F" alt="Download the Windows installer" height="32">
+    <img src="https://img.shields.io/badge/DOWNLOAD-Windows%20%7C%20macOS-248A3D?style=for-the-badge&labelColor=1D1D1F" alt="Download the latest installer" height="32">
   </a>
 </p>
 
@@ -40,7 +40,7 @@ The app is in Portuguese and English.
 | Make a copy of a save with all attributes visible | ✓ | ✓ |
 | Search and filter players | ✓ | ✓ |
 | Edit players in the open game | ✓ | ✓ |
-| Transfer players between clubs | ✓ | Untested |
+| Transfer players between clubs | ✓ | ✓ |
 | Squad, people, staff, clubs, national teams and competitions | ✓ | – |
 
 **In the open game you can change:**
@@ -57,10 +57,10 @@ Changes made in the open game can be undone from the app until you load another 
 
 ## Install
 
-Download the installer from [Releases](https://github.com/brunovieira88/fm27-save-tool/releases):
+Download the installer from the [latest release](https://github.com/brunovieira88/fm27-save-tool/releases/latest):
 
-- **Windows:** the `.exe` in the latest release.
-- **macOS (Apple silicon):** the `.dmg` in v0.3.0. Newer versions have no macOS installer yet.
+- **Windows:** the `.exe`.
+- **macOS (Apple silicon):** the `.dmg`.
 
 The app is not signed, so your system warns you the first time:
 
