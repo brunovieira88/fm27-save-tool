@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::club::ClubChange;
 use crate::condition::{self, StateChange};
 use crate::contract;
 use crate::person::PersonChange;
@@ -235,6 +236,8 @@ pub struct UndoLog {
     /// In the order they were made, because they are undone backwards.
     #[serde(default)]
     pub swaps: Vec<StaffSwap>,
+    #[serde(default)]
+    pub clubs: Vec<ClubChange>,
 }
 
 fn merged<T: Copy + PartialEq>(applied: T, before: T, after: T) -> T {
@@ -243,7 +246,7 @@ fn merged<T: Copy + PartialEq>(applied: T, before: T, after: T) -> T {
 
 impl UndoLog {
     pub fn for_game(pid: String, marker: Vec<u8>) -> Self {
-        Self { pid, marker, changes: Vec::new(), staff: Vec::new(), swaps: Vec::new() }
+        Self { pid, marker, ..Self::default() }
     }
 
     /// A missing or damaged log has nothing that can be restored.
@@ -299,6 +302,14 @@ impl UndoLog {
         self.staff.retain(|known| !known.change.is_empty());
     }
 
+    pub fn record_club(&mut self, change: ClubChange) {
+        match self.clubs.iter_mut().find(|known| known.team == change.team) {
+            Some(known) => condition::record(&mut known.states, change.states),
+            None => self.clubs.push(change),
+        }
+        self.clubs.retain(|known| !known.states.is_empty());
+    }
+
     /// Trading the same two back right after leaves nothing to undo.
     pub fn record_swap(&mut self, swap: StaffSwap) {
         let undoes = self.swaps.last().is_some_and(|last| {
@@ -323,6 +334,7 @@ impl UndoLog {
     pub fn forget(&mut self, address: u64) {
         self.changes.retain(|known| known.address != address);
         self.staff.retain(|known| known.address != address);
+        self.clubs.retain(|known| known.team != address);
     }
 }
 

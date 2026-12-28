@@ -201,6 +201,8 @@ select { padding: 0 6px; }
 
 .clause-param { display: flex; gap: 4px; align-items: center; }
 
+.edit-input.edit-colour { padding: 2px; }
+
 .edit-input.edit-select { width: auto; max-width: 240px; text-align: left; }
 
 h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }

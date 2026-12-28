@@ -45,6 +45,7 @@ impl Places {
             Base::Staff => self.staff.then_some(self.person),
             Base::Contract => self.contract,
             Base::Loan => self.loan,
+            _ => None,
         }
     }
 }
@@ -190,7 +191,7 @@ fn find(client: &mut Client, wanted: &PersonRef, marker: &[u8]) -> Result<Places
     Ok(Places { player: Some(address), person, staff: shift != 0, contract: None, loan })
 }
 
-fn full_name(client: &mut Client, person: u64) -> Option<String> {
+pub(super) fn full_name(client: &mut Client, person: u64) -> Option<String> {
     let names = person + transfer::PERSON_NAMES_OFFSET;
     let parts = [read_name(client, names), read_name(client, names + MARKER_LEN as u64)];
     let parts: Vec<String> = parts.into_iter().flatten().collect();
@@ -565,11 +566,7 @@ fn drifted_back(client: &mut Client, places: &Places, change: &StateChange) -> O
     let field = person::FIELDS.iter().filter(|field| field.drifts()).find(|field| {
         places.base(field.base).is_some_and(|base| field.address(base) == change.address)
     })?;
-    let live = client.read(change.address, field.kind.len()).ok()?;
-    let read = |bytes: &[u8]| field.read(bytes);
-    let value = field.undone(read(&change.original)?, read(&change.applied)?, read(&live)?);
-    let applied = field.bytes(value, &live)?;
-    Some(StateChange { address: change.address, original: live, applied, needs: Vec::new() })
+    field.drifted_back(change, &client.read(change.address, field.kind.len()).ok()?)
 }
 
 fn restore_places(
