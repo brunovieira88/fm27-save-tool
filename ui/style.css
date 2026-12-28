@@ -163,21 +163,29 @@ select { padding: 0 6px; }
 
 .transfer-club { width: 100%; max-width: 420px; height: 34px; margin-bottom: 14px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--fill); color: var(--ink); font: inherit; user-select: text; }
 
-.squad { margin-bottom: 14px; border-collapse: collapse; font-size: 13px; }
+.squad-body { width: max-content; min-width: 100%; }
+
+.squad { margin: 0 0 14px -24px; border-collapse: collapse; font-size: 13px; }
 
 .squad th { padding: 4px 14px 6px 0; color: var(--secondary); font-weight: 500; text-align: left; vertical-align: bottom; }
 
 .squad td { padding: 3px 14px 3px 0; }
 
+.squad :is(th, td):first-child { position: sticky; left: -24px; z-index: 1; padding-left: 24px; background: #fff; }
+
 .squad-count { display: block; font-variant-numeric: tabular-nums; }
 
 .squad-count.over { color: #c9342a; font-weight: 600; }
+
+.squad-state { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-bottom: 12px; }
+
+.squad-state .meta { margin: 0; }
 
 .squad-note { color: var(--secondary); font-size: 12px; }
 
 .squad input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
 
-.squad-actions { position: sticky; bottom: -24px; margin: 0; padding: 12px 0; background: #fff; }
+.squad-actions { position: sticky; bottom: -24px; z-index: 2; margin: 0; padding: 12px 0; background: #fff; }
 
 .squad-actions .meta { margin: 0; }
 

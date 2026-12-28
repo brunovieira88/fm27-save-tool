@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::*;
+use crate::condition;
 use crate::live::roster::{
     edit_roster_with, roster_with, NumberEdit, PlayerEdit, RegistrationEdit, RosterEdit, RosterView,
 };
@@ -72,6 +73,7 @@ fn edit_of(player: u64, number: Option<(u8, Option<u8>)>, groups: &[(u8, bool)])
             .iter()
             .map(|&(group, registered)| RegistrationEdit { group, registered })
             .collect(),
+        state: None,
     }
 }
 
@@ -95,7 +97,7 @@ impl World {
     }
 
     fn apply(&mut self, players: Vec<PlayerEdit>) -> Result<(), LiveError> {
-        edit_roster_with(&mut self.client, &self.session, &RosterEdit { team: TEAM_ID, players })
+        edit_roster_with(&mut self.client, &self.session, &RosterEdit { team: TEAM_ID, players }, None)
     }
 
     fn numbers(&self) -> (u8, u8) {
@@ -127,6 +129,114 @@ fn shows_numbers_and_registrations() {
         .collect();
     let mover = (uid(MOVER), Some(10), vec![squad::DOMESTIC]);
     assert_eq!(players, [(uid(TEAMMATE), Some(7), vec![WORLD_CUP]), mover]);
+}
+
+const RECORD: u64 = WORLD + 0x7800;
+const INJURIES: u64 = RECORD + 0x80;
+const INJURY: u64 = RECORD + 0xa0;
+const RING: u64 = RECORD + 0xc0;
+const REASON: u64 = RECORD + 0x140;
+const TODAY: contract::Date = contract::Date { year: 2029, day: 249 };
+const OPEN_REASON: [u8; 8] = [0xe7, 0, 0xed, 7, 1, 0, 0x6c, 7];
+
+/// The mover is injured, has a complaint about the club and low morale.
+fn game_with_trouble() -> Arc<FakeGame> {
+    let game = game_with_roster();
+    game.write(MOVER + condition::FITNESS_OFFSET, &fitness(4000, 300, 6000));
+    game.set(MOVER + condition::MORALE_OFFSET, 5);
+    put(&game, MOVER - condition::RECORD_BACK_OFFSET, RECORD);
+    for (i, end) in [INJURIES, INJURIES + 8, INJURIES + 8].into_iter().enumerate() {
+        put(&game, RECORD + i as u64 * 8, end);
+    }
+    put(&game, INJURIES, INJURY);
+    put(&game, INJURY, 0x1234);
+    put(&game, OWN_CONTRACT + condition::REASONS_OFFSET as u64, RING);
+    game.set(RING, 1);
+    put(&game, RING + 8, REASON);
+    game.write(REASON, &OPEN_REASON);
+    game.set(OWN_CONTRACT + condition::CONTENT_OFFSET, -54i8 as u8);
+    game
+}
+
+fn fitness(sharpness: i16, fatigue: i16, condition: i16) -> [u8; condition::FITNESS_LEN] {
+    condition::Fitness { sharpness, fatigue, condition }.bytes()
+}
+
+fn state_of(world: &mut World, player: u64) -> condition::Shown {
+    let view = world.view();
+    view.players.iter().find(|found| found.uid == uid(player)).unwrap().state.unwrap()
+}
+
+fn cure(world: &mut World) -> Result<(), LiveError> {
+    let before = state_of(world, MOVER);
+    let after =
+        condition::Shown { morale: 20, injured: false, unhappy: false, condition: 100, sharpness: 100, ..before };
+    let edit = PlayerEdit {
+        state: Some(condition::StateEdit { before, after }),
+        ..edit_of(MOVER, None, &[])
+    };
+    let edit = RosterEdit { team: TEAM_ID, players: vec![edit] };
+    edit_roster_with(&mut world.client, &world.session, &edit, Some(TODAY))
+}
+
+fn trouble_bytes(world: &mut World) -> Vec<Vec<u8>> {
+    [
+        (MOVER + condition::FITNESS_OFFSET, condition::FITNESS_LEN),
+        (MOVER + condition::MORALE_OFFSET, 1),
+        (MOVER + condition::MARKS_OFFSET, 1),
+        (RECORD, 24),
+        (REASON, 8),
+        (OWN_CONTRACT + condition::CONTENT_OFFSET, 1),
+    ]
+    .into_iter()
+    .map(|(at, len)| world.client.read(at, len).unwrap())
+    .collect()
+}
+
+#[test]
+fn cures_a_player_and_brings_the_trouble_back() {
+    let mut world = World::new(game_with_trouble());
+    let shown = state_of(&mut world, MOVER);
+    assert_eq!((shown.condition, shown.sharpness, shown.morale), (60, 40, 5));
+    assert_eq!((shown.injured, shown.banned, shown.unhappy), (true, false, true));
+    let before = trouble_bytes(&mut world);
+
+    cure(&mut world).unwrap();
+    let shown = state_of(&mut world, MOVER);
+    assert_eq!((shown.condition, shown.sharpness, shown.morale), (100, 100, 20));
+    assert_eq!((shown.injured, shown.banned, shown.unhappy), (false, false, false));
+    let after = trouble_bytes(&mut world);
+    assert_eq!(after[0], fitness(10_000, -500, 10_000));
+    assert_eq!(after[4], [0xe7, 0, 0xed, 7, 249, 0, 0xed, 7]);
+    assert_eq!((world.changes(), &after[5]), (1, &vec![80]));
+
+    assert_eq!(world.restore(Some(MOVER)), (1, 0));
+    assert_eq!((trouble_bytes(&mut world), world.changes()), (before, 0));
+}
+
+#[test]
+fn a_restore_keeps_what_the_game_changed_since() {
+    let mut world = World::new(game_with_trouble());
+    cure(&mut world).unwrap();
+    // A new injury took the place of the old one, and a match the morale.
+    put(&world.game, INJURIES, INJURY + 8);
+    put(&world.game, RECORD + 8, INJURIES + 8);
+    world.game.set(MOVER + condition::MORALE_OFFSET, 14);
+    assert_eq!(world.restore(None), (1, 0));
+    let shown = state_of(&mut world, MOVER);
+    assert_eq!((shown.injured, shown.morale, shown.condition), (true, 14, 60));
+    assert_eq!(read_u64(&mut world.client, INJURIES), Ok(INJURY + 8));
+}
+
+#[test]
+fn refuses_a_state_that_is_no_longer_the_one_shown() {
+    let mut world = World::new(game_with_trouble());
+    let before = state_of(&mut world, MOVER);
+    let mut edit = edit_of(MOVER, None, &[]);
+    edit.state = Some(condition::StateEdit { before, after: condition::Shown { morale: 20, ..before } });
+    world.game.set(MOVER + condition::MORALE_OFFSET, 9);
+    assert_eq!(world.apply(vec![edit]), Err(LiveError::Changed));
+    assert_eq!((world.game.value(MOVER + condition::MORALE_OFFSET), world.changes()), (9, 0));
 }
 
 #[test]
@@ -395,6 +505,7 @@ fn rehearses_roster_edits_on_the_running_game() {
             address: player.address.clone(),
             uid: player.uid,
             number: None,
+            state: None,
             registrations: groups
                 .iter()
                 .map(|&group| RegistrationEdit { group, registered: !player.registered.contains(&group) })
@@ -417,7 +528,7 @@ fn rehearses_roster_edits_on_the_running_game() {
         expected.sort_unstable();
         let edited: Vec<u64> = players.iter().map(|p| parse_address(&p.address).unwrap()).collect();
         let started = std::time::Instant::now();
-        let result = edit_roster_with(&mut client, &session, &RosterEdit { team, players });
+        let result = edit_roster_with(&mut client, &session, &RosterEdit { team, players }, None);
         println!("{team}: {} players, groups {groups:?}: {result:?} in {:?}", edited.len(), started.elapsed());
         if result.is_err() {
             continue;
@@ -475,6 +586,7 @@ fn trades_numbers_and_registers_in_the_running_game() {
         uid,
         number,
         registrations,
+        state: None,
     };
     let marker = session.cached(&client.pid().unwrap()).unwrap();
     let statuses = everyones_statuses(&mut client, &marker);
@@ -489,7 +601,7 @@ fn trades_numbers_and_registers_in_the_running_game() {
                 edit(ids[1], Some(NumberEdit { before: second, after: first }), Vec::new()),
                 edit(ids[2], None, vec![RegistrationEdit { group, registered: true }]),
             ];
-            edit_roster_with(&mut client, &session, &RosterEdit { team: 764, players }).unwrap();
+            edit_roster_with(&mut client, &session, &RosterEdit { team: 764, players }, None).unwrap();
         }
         "restore" => {
             let result = restore_with(&mut client, &session, None).unwrap();

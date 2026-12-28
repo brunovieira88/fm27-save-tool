@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod condition;
 mod contract;
 mod live;
 mod nations;
@@ -12,13 +13,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use fm_save::{
     analyze, create_visible_copy, plays_any, read_database, stat_value, AbilityModel, Condition,
     GameDate, Gender, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
     STAT_WAGE,
 };
+use live::freeze::{self, FreezeEdit, FrozenPlayer};
 use live::roster::{RosterEdit, RosterGroup, RosterPlayer};
 use live::{LiveChange, LiveEdit, LiveError, LivePlayer, LiveSession, RestoreResult, TransferRequest, TransferResult};
 use nations::nation_name;
@@ -729,17 +731,76 @@ async fn live_squad(
 #[tauri::command]
 async fn live_squad_apply(
     edit: RosterEdit,
+    store: State<'_, PlayerStore>,
     session: State<'_, Arc<LiveSession>>,
 ) -> Result<(), ApiError> {
+    let today = store.current().and_then(|loaded| loaded.today);
+    let today = today.map(|today| contract::Date { year: today.year, day: today.day });
     let session = Arc::clone(&session);
     spawn_blocking(move || {
         if !cfg!(windows) {
             return Err(LiveError::NotConnected.into());
         }
-        live::roster::edit_roster(&session, &edit).map_err(ApiError::from)
+        live::roster::edit_roster(&session, &edit, today).map_err(ApiError::from)
     })
     .await
     .map_err(|_| internal_error())?
+}
+
+/// How often frozen attributes are checked.
+const FREEZE_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Every command about frozen players answers with the list as it is then.
+async fn with_freezes(
+    session: State<'_, Arc<LiveSession>>,
+    work: impl FnOnce(&LiveSession) -> Result<(), LiveError> + Send + 'static,
+) -> Result<Vec<FrozenPlayer>, ApiError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        work(&session)?;
+        Ok(freeze::frozen(&session))
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_frozen(session: State<'_, Arc<LiveSession>>) -> Result<Vec<FrozenPlayer>, ApiError> {
+    with_freezes(session, |_| Ok(())).await
+}
+
+#[tauri::command]
+async fn live_freeze(
+    players: Vec<FreezeEdit>,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<Vec<FrozenPlayer>, ApiError> {
+    with_freezes(session, move |session| freeze::freeze(session, &players)).await
+}
+
+#[tauri::command]
+async fn live_freeze_resume(
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<Vec<FrozenPlayer>, ApiError> {
+    with_freezes(session, freeze::resume).await
+}
+
+#[tauri::command]
+async fn live_freeze_forget(
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<Vec<FrozenPlayer>, ApiError> {
+    with_freezes(session, freeze::forget_lost).await
+}
+
+/// Keeps frozen attributes still for as long as the app is open.
+fn keep_frozen(session: Arc<LiveSession>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(FREEZE_INTERVAL);
+        // The game may be closed, which the next round finds out again.
+        let _ = freeze::keep(&session);
+    });
 }
 
 /// Euros per pound in the open save.
@@ -838,10 +899,14 @@ async fn create_visible(path: String, lang: String) -> Result<SaveInfo, ApiError
 }
 
 fn main() {
+    let session = Arc::new(LiveSession::load());
+    if cfg!(windows) {
+        keep_frozen(Arc::clone(&session));
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(PlayerStore::default())
-        .manage(Arc::new(LiveSession::load()))
+        .manage(session)
         .invoke_handler(tauri::generate_handler![
             list_saves,
             game_running,
@@ -859,6 +924,10 @@ fn main() {
             live_transfer,
             live_squad,
             live_squad_apply,
+            live_frozen,
+            live_freeze,
+            live_freeze_resume,
+            live_freeze_forget,
             live_changes,
             live_restore,
             recommend_ability

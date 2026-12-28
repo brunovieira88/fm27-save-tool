@@ -1,4 +1,6 @@
+pub mod freeze;
 pub mod roster;
+mod state;
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -17,6 +19,7 @@ use crate::undo::{
 
 const STEAM_APP_ID: &str = "4530370";
 const UNDO_FILE: &str = "com.brunovieira.fm27savetool/originals.json";
+const FREEZE_FILE: &str = "frozen.json";
 const BLOCK_LEN: usize = POSITION_COUNT + ATTRIBUTE_COUNT;
 const MARKER_LEN: usize = 8;
 /// Bytes that may differ from the save, for values training has changed.
@@ -330,6 +333,7 @@ pub struct LiveSession {
     game: Mutex<Option<GameRun>>,
     undo: Mutex<UndoLog>,
     undo_path: PathBuf,
+    freezes: freeze::Freezes,
 }
 
 impl LiveSession {
@@ -339,7 +343,8 @@ impl LiveSession {
 
     fn with_log(undo_path: PathBuf) -> Self {
         let undo = Mutex::new(UndoLog::load(&undo_path));
-        Self { game: Mutex::default(), undo, undo_path }
+        let freezes = freeze::Freezes::at(undo_path.with_file_name(FREEZE_FILE));
+        Self { game: Mutex::default(), undo, undo_path, freezes }
     }
 
     fn cached(&self, pid: &str) -> Option<Vec<u8>> {
@@ -778,6 +783,14 @@ fn apply_with(
     session: &LiveSession,
     edit: &LiveEdit,
 ) -> Result<(), LiveError> {
+    session.freezes.around(|| apply_edit(client, session, edit))
+}
+
+fn apply_edit(
+    client: &mut Client,
+    session: &LiveSession,
+    edit: &LiveEdit,
+) -> Result<((), Vec<(u64, Snapshot)>), LiveError> {
     let address = parse_address(&edit.address).ok_or(LiveError::Changed)?;
     let valid_lengths = edit.before.len() == BLOCK_LEN && edit.after.len() == BLOCK_LEN;
     let valid_abilities = (1..=edit.potential_after).contains(&edit.current_after)
@@ -846,7 +859,8 @@ fn apply_with(
     };
     session.record(&pid, &marker, change)?;
     write_state(client, address, &live, &after)?;
-    apply_writes(client, &writes.unwrap_or_default())
+    apply_writes(client, &writes.unwrap_or_default())?;
+    Ok(((), vec![(address, after)]))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1725,11 +1739,20 @@ fn restore_with(
     session: &LiveSession,
     address: Option<&str>,
 ) -> Result<RestoreResult, LiveError> {
+    session.freezes.around(|| restore_changes(client, session, address))
+}
+
+fn restore_changes(
+    client: &mut Client,
+    session: &LiveSession,
+    address: Option<&str>,
+) -> Result<(RestoreResult, Vec<(u64, Snapshot)>), LiveError> {
     let only = address.map(|text| parse_address(text).ok_or(LiveError::Changed)).transpose()?;
     let pid = client.pid()?;
     let (marker, changes) = current_changes(client, session, &pid);
     session.forget_teams();
     let mut result = RestoreResult::default();
+    let mut states = Vec::new();
     for change in changes.iter().filter(|change| only.is_none_or(|only| only == change.address)) {
         match restore_change(client, session, &pid, change, &marker) {
             Ok(target) => {
@@ -1738,15 +1761,17 @@ fn restore_with(
                     key: change.key.clone(),
                     player: LivePlayer::new(change.address, &target),
                 });
+                states.push((change.address, target));
             }
             Err(_) => result.failed += 1,
         }
     }
-    Ok(result)
+    Ok((result, states))
 }
 
 #[cfg(test)]
 mod tests {
+    mod freezes;
     mod roster_edits;
 
     use super::*;
