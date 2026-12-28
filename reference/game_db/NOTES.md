@@ -111,6 +111,7 @@ Offsets contados das posições. Em quem também é da equipa técnica, os ponte
 
 - **Número da camisola:** byte `+93` do contrato, `255` sem número. O jogo só escreve esse byte. Vale o primeiro contrato com o clube, por esta ordem: principal, empréstimo, equipa B. Ignora os de tipo 5 (byte `+195`), que são para o futuro. Um emprestado usa o número do empréstimo.
 - Não há números repetidos no clube inteiro, com todas as equipas: 0 casos em 1299 clubes.
+- **Equipas B:** são clubes à parte no jogo. O clube principal guarda-as em `CLUB+0x30` `{início, fim}`. Os jogadores têm o contrato principal com o clube e o segundo acordo com a equipa B. Contam para os números e inscrições do clube principal: 2766 em 2766 seguem esta regra.
 - **Lista de estados do jogador:** ponteiro em `+432`, para `{início, fim, capacidade}` com entradas de 16 bytes. Nenhuma lista é partilhada.
 - **Inscrição:** entrada `[TEAM* 8 bytes, 00 00 04, tipo, grupo, 00 00 ff]`. Tipo 25 inscrito, 26 só em parte, 27 terminada, 56 acabada. Para inscrever, o jogo reaproveita a entrada da mesma equipa e grupo ou junta uma. Para tirar, troca-a com a última. Não mexe em contadores.
 - Sem espaço na lista, a app troca o buffer com o de outro jogador, como faz com os plantéis.
