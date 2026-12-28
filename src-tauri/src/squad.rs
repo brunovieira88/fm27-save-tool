@@ -239,26 +239,41 @@ impl Lists {
         group: u8,
         before: &[Entry],
         after: &[Entry],
-    ) -> Option<Result<(), Need>> {
+    ) -> Option<()> {
         let index = self.lists.iter().position(|known| known.address == list)?;
-        if registration(&self.entries[index], team, group) != before {
+        let entries = &mut self.entries[index];
+        if registration(entries, team, group) != before {
             return None;
         }
-        let mut entries = self.entries[index].clone();
         entries.retain(|entry| !entry.is_registration(team, group));
         entries.extend(after);
-        let need = Need { count: entries.len(), room: self.room(index) };
-        if need.count > need.room {
-            let fits = |&other: &usize| {
-                other != index && self.room(other) >= need.count && self.entries[other].len() <= need.room
-            };
-            let Some(other) = (0..self.lists.len()).find(fits) else {
-                return Some(Err(need));
-            };
-            self.storage.swap(index, other);
+        Some(())
+    }
+
+    /// Trades places until every list has room for its entries. Returns what
+    /// is still needed from other players. Call it after every change.
+    pub fn make_room(&mut self) -> Vec<Need> {
+        let mut long: Vec<usize> = (0..self.lists.len()).collect();
+        long.retain(|&index| self.entries[index].len() > self.room(index));
+        // The longest first, each in the shortest place that will do, so that
+        // the roomiest places are left for those who need them.
+        long.sort_by_key(|&index| std::cmp::Reverse(self.entries[index].len()));
+        let mut needs = Vec::new();
+        for index in long {
+            let need = Need { count: self.entries[index].len(), room: self.room(index) };
+            // An earlier trade may have made the room already.
+            if need.count <= need.room {
+                continue;
+            }
+            let other = (0..self.lists.len())
+                .filter(|&other| self.room(other) >= need.count && self.entries[other].len() <= need.room)
+                .min_by_key(|&other| self.room(other));
+            match other {
+                Some(other) => self.storage.swap(index, other),
+                None => needs.push(need),
+            }
         }
-        self.entries[index] = entries;
-        Some(Ok(()))
+        needs
     }
 
     pub fn writes(&self) -> Vec<Write> {
@@ -318,8 +333,9 @@ pub mod tests {
         result
     }
 
-    fn register(lists: &mut Lists, list: u64) -> Option<Result<(), Need>> {
-        lists.replace(list, TEAM, 8, &[], &wanted(&[], TEAM, 8, true))
+    fn register(lists: &mut Lists, list: u64) -> Vec<Need> {
+        lists.replace(list, TEAM, 8, &[], &wanted(&[], TEAM, 8, true)).unwrap();
+        lists.make_room()
     }
 
     #[test]
@@ -348,7 +364,7 @@ pub mod tests {
     #[test]
     fn registers_where_there_is_room() {
         let mut lists = Lists::new(vec![list(0x1_0000, &[other_entry(1)], 2)]).unwrap();
-        assert_eq!(register(&mut lists, 0x1_0000), Some(Ok(())));
+        assert!(register(&mut lists, 0x1_0000).is_empty());
         let entries = after(&lists).remove(0);
         assert_eq!(entries, [other_entry(1), Entry::registered(TEAM, 8)]);
         assert_eq!(groups_of(&entries, TEAM), [8]);
@@ -362,13 +378,31 @@ pub mod tests {
         let long = list(0x3_0000, &[other_entry(4)], 3);
         let mut lists = Lists::new(vec![full.clone(), short.clone()]).unwrap();
         let need = Need { count: 3, room: 2 };
-        assert_eq!(register(&mut lists, 0x1_0000), Some(Err(need)));
+        assert_eq!(register(&mut lists, 0x1_0000), [need]);
         assert!(!can_trade(&short, need) && can_trade(&long, need));
         let mut lists = Lists::new(vec![full, short, long]).unwrap();
-        assert_eq!(register(&mut lists, 0x1_0000), Some(Ok(())));
+        assert!(register(&mut lists, 0x1_0000).is_empty());
         let [first, second, third] = after(&lists).try_into().unwrap();
         assert_eq!(first, [other_entry(1), other_entry(2), Entry::registered(TEAM, 8)]);
         assert_eq!((second, third), (vec![other_entry(3)], vec![other_entry(4)]));
+    }
+
+    #[test]
+    fn many_full_lists_find_room_together() {
+        let full = |address: u64, count: u8| {
+            let entries: Vec<Entry> = (0..count).map(other_entry).collect();
+            list(address, &entries, usize::from(count))
+        };
+        // The roomiest list comes first and must be left for the longest one.
+        let donors = [list(0x3_0000, &[other_entry(9)], 5), list(0x4_0000, &[], 3)];
+        let players = [full(0x1_0000, 2), full(0x2_0000, 4)];
+        let mut lists = Lists::new([donors.to_vec(), players.to_vec()].concat()).unwrap();
+        for player in [0x1_0000, 0x2_0000] {
+            lists.replace(player, TEAM, 8, &[], &wanted(&[], TEAM, 8, true)).unwrap();
+        }
+        assert!(lists.make_room().is_empty());
+        let counts: Vec<usize> = after(&lists).iter().map(Vec::len).collect();
+        assert_eq!(counts, [1, 0, 3, 5]);
     }
 
     #[test]
@@ -383,10 +417,10 @@ pub mod tests {
         assert_eq!(before, [partly, ended]);
         let mut lists = Lists::new(vec![list(0x1_0000, &entries, 4)]).unwrap();
         let none = wanted(&before, TEAM, 8, false);
-        assert_eq!(lists.replace(0x1_0000, TEAM, 8, &before, &none), Some(Ok(())));
+        assert_eq!(lists.replace(0x1_0000, TEAM, 8, &before, &none), Some(()));
         assert_eq!(after(&lists), [vec![other_entry(1), elsewhere]]);
         assert_eq!(lists.replace(0x1_0000, TEAM, 8, &before, &none), None);
-        assert_eq!(lists.replace(0x1_0000, TEAM, 8, &none, &before), Some(Ok(())));
+        assert_eq!(lists.replace(0x1_0000, TEAM, 8, &none, &before), Some(()));
         assert_eq!(registration(&after(&lists)[0], TEAM, 8), before);
     }
 

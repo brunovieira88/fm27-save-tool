@@ -1,5 +1,7 @@
 //! Shirt numbers and registrations, on the same small world as transfers.
 
+use std::collections::HashMap;
+
 use super::*;
 use crate::live::roster::{
     edit_roster_with, roster_with, NumberEdit, PlayerEdit, RegistrationEdit, RosterEdit, RosterView,
@@ -272,5 +274,141 @@ fn plans_roster_edits_in_the_running_game() {
         }
         let outcome = crate::live::roster::plan_everyone(&mut client, &session, team);
         println!("  registering each player: {outcome:?} ({:?})", started.elapsed());
+    }
+}
+
+/// The running game, only read: what the editor writes stays here.
+struct Rehearsal {
+    game: fm_live::memory::ProcessMemory,
+    written: Mutex<std::collections::BTreeMap<u64, u8>>,
+}
+
+impl Memory for Rehearsal {
+    fn pause(&self) -> Option<Box<dyn Any>> {
+        Some(Box::new(()))
+    }
+
+    fn data_regions(&self) -> Vec<Region> {
+        self.game.data_regions()
+    }
+
+    fn read(&self, address: u64, buffer: &mut [u8]) -> bool {
+        let read = self.game.read(address, buffer);
+        for (at, byte) in self.written.lock().unwrap().range(address..address + buffer.len() as u64) {
+            buffer[(at - address) as usize] = *byte;
+        }
+        read
+    }
+
+    fn write(&self, address: u64, bytes: &[u8]) -> bool {
+        self.written.lock().unwrap().extend((address..).zip(bytes.iter().copied()));
+        true
+    }
+}
+
+fn learning_blocks_of_save() -> Vec<Vec<u8>> {
+    let save = std::env::var("FM27_SAVE").unwrap();
+    let players = fm_save::read_database(std::path::Path::new(&save)).unwrap().players;
+    let blocks = players.iter().step_by((players.len() / 8).max(1));
+    blocks.map(|p| [p.positions.as_slice(), &p.attributes].concat()).collect()
+}
+
+/// Everyone's statuses, to see that nobody else's change.
+fn everyones_statuses(client: &mut Client, marker: &[u8]) -> HashMap<u64, Vec<Entry>> {
+    let reply = client.ask(&format!("ALL {}", fm_live::hex::encode(marker))).unwrap();
+    let found: Vec<u64> = reply.split_whitespace().skip(2).filter_map(parse_address).collect();
+    let mut all = HashMap::new();
+    for player in found.into_iter().map(|address| address + MARKER_LEN as u64) {
+        let shift = staff_shift(client, player);
+        let Ok(list) = read_u64(client, player + squad::PLAYER_STATUSES_OFFSET + shift) else { continue };
+        let Ok(header) = client.read(list, squad::LIST_LEN) else { continue };
+        let Some(mut read) = squad::StatusList::read(list, &header) else { continue };
+        let len = read.room() * squad::ENTRY_LEN;
+        read.buffer = if len == 0 { Vec::new() } else { client.read(read.begin, len).unwrap() };
+        all.insert(player, read.entries().unwrap());
+    }
+    all
+}
+
+fn summary(view: &RosterView) -> Vec<(u32, Option<u8>, Vec<u8>)> {
+    let row = |p: &crate::live::roster::RosterPlayer| {
+        let mut registered = p.registered.clone();
+        registered.sort_unstable();
+        (p.uid, p.number, registered)
+    };
+    let mut rows: Vec<_> = view.players.iter().map(row).collect();
+    rows.sort_unstable();
+    rows
+}
+
+/// Trades numbers and turns every registration of `count` players around.
+#[test]
+#[ignore = "needs FM27 open and a save in FM27_SAVE"]
+fn rehearses_roster_edits_on_the_running_game() {
+    let blocks = learning_blocks_of_save();
+    let teams = std::env::var("FM27_TEAMS").unwrap_or("764,1380,467".into());
+    let count: usize = std::env::var("FM27_COUNT").map_or(8, |count| count.parse().unwrap());
+    let game = fm_live::memory::ProcessMemory::open(crate::game_pid().unwrap()).unwrap();
+    let mut client = Client::over(Rehearsal { game, written: Mutex::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let session = LiveSession::with_log(folder.path().join("log.json"));
+    for team in teams.split(',').map(|team| team.parse().unwrap()) {
+        let before = roster_with(&mut client, &session, team, &blocks).unwrap();
+        let marker = session.cached(&client.pid().unwrap()).unwrap();
+        let statuses_before = everyones_statuses(&mut client, &marker);
+        let groups: Vec<u8> = before.groups.iter().map(|group| group.id).collect();
+        let mut players: Vec<PlayerEdit> = before.players.iter().take(count).map(|player| PlayerEdit {
+            key: player.uid.to_string(),
+            name: String::new(),
+            address: player.address.clone(),
+            uid: player.uid,
+            number: None,
+            registrations: groups
+                .iter()
+                .map(|&group| RegistrationEdit { group, registered: !player.registered.contains(&group) })
+                .collect(),
+        }).collect();
+        let numbered: Vec<usize> = (0..players.len()).filter(|&i| before.players[i].number.is_some()).collect();
+        for pair in numbered.chunks_exact(2) {
+            let numbers = [before.players[pair[0]].number, before.players[pair[1]].number];
+            players[pair[0]].number = Some(NumberEdit { before: numbers[0], after: numbers[1] });
+            players[pair[1]].number = Some(NumberEdit { before: numbers[1], after: numbers[0] });
+        }
+        let mut expected = summary(&before);
+        for edit in &players {
+            let row = expected.iter_mut().find(|row| row.0 == edit.uid).unwrap();
+            if let Some(number) = &edit.number {
+                row.1 = number.after;
+            }
+            row.2 = edit.registrations.iter().filter(|r| r.registered).map(|r| r.group).collect();
+        }
+        expected.sort_unstable();
+        let edited: Vec<u64> = players.iter().map(|p| parse_address(&p.address).unwrap()).collect();
+        let started = std::time::Instant::now();
+        let result = edit_roster_with(&mut client, &session, &RosterEdit { team, players });
+        println!("{team}: {} players, groups {groups:?}: {result:?} in {:?}", edited.len(), started.elapsed());
+        if result.is_err() {
+            continue;
+        }
+        let after = roster_with(&mut client, &session, team, &blocks).unwrap();
+        assert_eq!(summary(&after), expected);
+        let statuses_after = everyones_statuses(&mut client, &marker);
+        assert_eq!(statuses_after.len(), statuses_before.len());
+        let others = statuses_before.iter().filter(|(player, entries)| statuses_after[player] != **entries);
+        assert!(others.into_iter().all(|(player, _)| edited.contains(player)));
+        let restored = restore_with(&mut client, &session, None).unwrap();
+        println!("  others untouched among {}; restored {}, failed {}", statuses_before.len(), restored.restored.len(), restored.failed);
+        assert_eq!(summary(&roster_with(&mut client, &session, team, &blocks).unwrap()), summary(&before));
+        // What was taken out comes back at the end, so the order may change.
+        let sorted = |entries: &[Entry]| {
+            let mut entries: Vec<_> = entries.iter().map(|entry| entry.0).collect();
+            entries.sort_unstable();
+            entries
+        };
+        let restored = everyones_statuses(&mut client, &marker);
+        let moved = statuses_before.iter().filter(|(player, entries)| restored[player] != **entries).count();
+        let wrong = statuses_before.iter().filter(|(player, entries)| sorted(&restored[player]) != sorted(entries));
+        assert_eq!((restored.len(), wrong.count()), (statuses_before.len(), 0));
+        println!("  same entries for everyone, {moved} in another order");
     }
 }
