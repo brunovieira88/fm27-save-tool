@@ -141,6 +141,32 @@ Posições contadas das ratings de posição (P). Nos jogadores que também são
 - A marca de "congelar" não serve: limpa em 75 490 jogadores durante 30 dias, 86,4% mudaram atributos, contra 87,1% dos outros. Por isso a app volta a pôr os valores enquanto está aberta.
 - Quem vai acabar a carreira por lesão está também numa lista do jogo que a app não muda (15 pessoas no save do Freiburg).
 
+## Pessoas e equipa técnica na memória
+
+Só no Windows. `P` são as ratings de posição. A pessoa (`B`) começa em P+312, ou P+560 em quem também é equipa técnica. Quem só é equipa técnica (`ACTUAL_NON_PLAYER`) tem a mesma pessoa, e os clubes apontam para B−256. A lista de campos está em `src-tauri/src/person.rs`.
+
+| Onde | Campo |
+|---|---|
+| P+222 | `i16` altura em cm |
+| P+270, P+272, P+274 | `i16` reputação no país, atual e mundial, até 10000 |
+| B+112 a B+119 | personalidade, 1 a 20 |
+| B+120 | lista de estados: inscrições, relações, nacionalidades |
+| B+136 | data de nascimento |
+| B+168, B+176 | contrato e acordos (o primeiro é o empréstimo) |
+| B+192 | `u64`, um bit por característica de jogo. Os bits 48, 49 e 53 não têm nome |
+| B+240 | línguas: ponteiros (`begin`, `end`, `cap`) para pares língua e nível de 1 a 10. A língua principal não está aqui |
+| B+308, B+310, B+312, B+313 | internacionalizações e golos, seleção principal (`u16`) e Sub-21 (`u8`) |
+| B−0x26, B−0x24 | equipa técnica: capacidade e potencial |
+| B−0x2c, B−0x2a, B−0x28 | equipa técnica: reputações |
+| B−0xec a B−0xbd | atributos da equipa técnica, 1 a 100. Autoridade e trabalho com jovens vão de 1 a 20 |
+
+- **Relações:** entradas de 16 bytes com o alvo, o motivo em +8, o tipo em +10 e +11 e a força em +12. Clube favorito é (1, 3), clube de que não gosta (1, 4), pessoa favorita (3, 1), pessoa de que não gosta (3, 2). As listas estão quase sempre cheias. Trocar uma relação por outra funciona sempre; juntar mais uma precisa de uma lista maior de outro jogador, o que logo depois de carregar uma carreira pode não haver.
+- **Empréstimo (`LOAN_CONTRACT`):** salário pago em +0x20, com cópia em +0xd4, fim em +0x48, valor de compra em +0xc0 (−1 se não houver), prémio por jogar em +0xcc e taxa por não jogar em +0xd0. As cláusulas em +0xe4 e +0xe8 não foram decifradas.
+- **Contrato da equipa técnica:** igual ao dos jogadores, com o cargo no byte +38. Diretores e alguns médicos têm `BASIC_CONTRACT`, que é diferente e a app não muda.
+- **Listas do clube:** médica em +0x60, preparadores em +0x78 e recrutamento em +0x90, com o treinador em `TEAM`+0x80. Estão sempre cheias (0 de 2197 com espaço). Por isso mudar de clube é uma troca entre duas pessoas: contrato, lugar na lista e lugar de treinador.
+- Transferências já combinadas para o futuro: não havia nenhuma nesta carreira para confirmar, e ficaram de fora.
+- Alguns ecrãs do jogo só mostram os valores novos depois de o tempo avançar: idade, internacionalizações, reputação e empréstimo.
+
 ## Capacidade recomendada
 
 O jogo calcula-a por posição, com pesos por atributo. A app ajusta um modelo por grupo de posições aos jogadores do save, com custo extra acima de 16 e número de posições naturais. Erro médio de 1,8 pontos em jogadores fora do treino.

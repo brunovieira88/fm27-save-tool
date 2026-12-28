@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::condition::{self, StateChange};
 use crate::contract;
+use crate::person::PersonChange;
 use crate::squad::Entry;
 use crate::transfer::Placement;
 
@@ -116,6 +117,17 @@ pub struct Change {
     pub transfer: Option<TransferChange>,
     #[serde(default)]
     pub squad: SquadChange,
+    #[serde(default)]
+    pub person: PersonChange,
+}
+
+/// Someone who only works as staff, at the address of the person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaffChange {
+    pub name: String,
+    pub address: u64,
+    pub uid: u32,
+    pub change: PersonChange,
 }
 
 impl Change {
@@ -124,6 +136,7 @@ impl Change {
             || self.contract.is_some()
             || self.transfer.is_some()
             || !self.squad.is_empty()
+            || !self.person.is_empty()
     }
 }
 
@@ -188,6 +201,28 @@ fn record_squad(known: &mut SquadChange, change: SquadChange) {
     known.registrations.retain(|registration| registration.original != registration.applied);
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Swapped {
+    /// The address of the person.
+    pub person: u64,
+    pub uid: u32,
+    /// The contract from before the trade.
+    pub contract: u64,
+}
+
+/// Two staff members who traded clubs, jobs and contracts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaffSwap {
+    pub name: String,
+    pub people: [Swapped; 2],
+}
+
+impl StaffSwap {
+    pub fn involves(&self, person: u64) -> bool {
+        self.people.iter().any(|one| one.person == person)
+    }
+}
+
 /// What was changed in one run of the game. Addresses mean nothing in another
 /// run, so the log names the process and its marker, which changes every launch.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -195,6 +230,11 @@ pub struct UndoLog {
     pub pid: String,
     pub marker: Vec<u8>,
     pub changes: Vec<Change>,
+    #[serde(default)]
+    pub staff: Vec<StaffChange>,
+    /// In the order they were made, because they are undone backwards.
+    #[serde(default)]
+    pub swaps: Vec<StaffSwap>,
 }
 
 fn merged<T: Copy + PartialEq>(applied: T, before: T, after: T) -> T {
@@ -203,7 +243,7 @@ fn merged<T: Copy + PartialEq>(applied: T, before: T, after: T) -> T {
 
 impl UndoLog {
     pub fn for_game(pid: String, marker: Vec<u8>) -> Self {
-        Self { pid, marker, changes: Vec::new() }
+        Self { pid, marker, changes: Vec::new(), staff: Vec::new(), swaps: Vec::new() }
     }
 
     /// A missing or damaged log has nothing that can be restored.
@@ -239,6 +279,7 @@ impl UndoLog {
                 record_contract(&mut known.contract, change.contract);
                 record_transfer(&mut known.transfer, change.transfer);
                 record_squad(&mut known.squad, change.squad);
+                known.person.record(change.person);
             }
             None => {
                 let mut change = change;
@@ -250,8 +291,38 @@ impl UndoLog {
         self.changes.retain(Change::changes_something);
     }
 
+    pub fn record_staff(&mut self, change: StaffChange) {
+        match self.staff.iter_mut().find(|known| known.address == change.address) {
+            Some(known) => known.change.record(change.change),
+            None => self.staff.push(change),
+        }
+        self.staff.retain(|known| !known.change.is_empty());
+    }
+
+    /// Trading the same two back right after leaves nothing to undo.
+    pub fn record_swap(&mut self, swap: StaffSwap) {
+        let undoes = self.swaps.last().is_some_and(|last| {
+            let ([a, b], [c, d]) = (&last.people, &swap.people);
+            let (first, second) = if a.person == c.person { (c, d) } else { (d, c) };
+            (a.person, b.person) == (first.person, second.person)
+                && (a.contract, b.contract) == (second.contract, first.contract)
+        });
+        if undoes {
+            self.swaps.pop();
+        } else {
+            self.swaps.push(swap);
+        }
+    }
+
+    pub fn forget_swap(&mut self, swap: &StaffSwap) {
+        if let Some(at) = self.swaps.iter().rposition(|known| known == swap) {
+            self.swaps.remove(at);
+        }
+    }
+
     pub fn forget(&mut self, address: u64) {
         self.changes.retain(|known| known.address != address);
+        self.staff.retain(|known| known.address != address);
     }
 }
 
@@ -297,6 +368,7 @@ mod tests {
             contract: None,
             transfer: None,
             squad: SquadChange::default(),
+            person: PersonChange::default(),
         }
     }
 
@@ -327,6 +399,7 @@ mod tests {
         assert_eq!(log.changes[0].contract, None);
         assert_eq!(log.changes[0].transfer, None);
         assert_eq!(log.changes[0].squad, SquadChange::default());
+        assert!(log.changes[0].person.is_empty() && log.staff.is_empty());
     }
 
     fn squad_change(number: (u8, u8), registration: (Vec<Entry>, Vec<Entry>)) -> Change {

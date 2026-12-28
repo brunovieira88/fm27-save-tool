@@ -250,6 +250,24 @@ impl Lists {
         Some(())
     }
 
+    /// Puts `applied` in the place of `original`, or adds or takes out one of
+    /// them. Nothing is returned when the list does not have it.
+    pub fn change(&mut self, list: u64, original: Option<&Entry>, applied: Option<&Entry>) -> Option<()> {
+        let index = self.lists.iter().position(|known| known.address == list)?;
+        let entries = &mut self.entries[index];
+        let at = match original {
+            Some(original) => Some(entries.iter().position(|entry| entry == original)?),
+            None => None,
+        };
+        match (at, applied) {
+            (Some(at), Some(applied)) => entries[at] = *applied,
+            (Some(at), None) => drop(entries.remove(at)),
+            (None, Some(applied)) => entries.push(*applied),
+            (None, None) => {}
+        }
+        Some(())
+    }
+
     /// Trades places until every list has room for its entries. Returns what
     /// is still needed from other players. Call it after every change.
     pub fn make_room(&mut self) -> Vec<Need> {

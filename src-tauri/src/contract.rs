@@ -51,14 +51,14 @@ pub struct Date {
 
 impl Date {
     /// The date and the bits stored above its day.
-    fn read(bytes: &[u8], at: usize) -> Option<(Self, u16)> {
+    pub fn read(bytes: &[u8], at: usize) -> Option<(Self, u16)> {
         let raw = u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?);
         let year = u16::from_le_bytes(bytes.get(at + 2..at + 4)?.try_into().ok()?);
         let date = Self { year, day: raw & DAY_BITS };
         date.is_valid().then_some((date, raw & !DAY_BITS))
     }
 
-    fn is_valid(self) -> bool {
+    pub fn is_valid(self) -> bool {
         (1..=DAYS_IN_YEAR).contains(&self.day) && self.year > FIRST_YEAR && self.year <= LAST_YEAR
     }
 

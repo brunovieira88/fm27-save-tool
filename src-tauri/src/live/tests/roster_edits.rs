@@ -12,14 +12,14 @@ use crate::squad::{self, tests::other_entry, Entry};
 const STATUSES: u64 = WORLD + 0x7000;
 const STATUS_STEP: u64 = 0x100;
 const MATE_CONTRACT: u64 = YOUTH_CONTRACT;
-const TEAM_ID: u32 = 10;
+pub(super) const TEAM_ID: u32 = 10;
 const WORLD_CUP: u8 = 27;
 
 fn entry(team: u64, group: u8) -> Entry {
     squad::wanted(&[], team, group, true)[0]
 }
 
-fn set_statuses(game: &FakeGame, player: u64, index: u64, entries: &[Entry], room: usize) {
+pub(super) fn set_statuses(game: &FakeGame, player: u64, index: u64, entries: &[Entry], room: usize) {
     let list = STATUSES + index * STATUS_STEP;
     let begin = list + 0x20;
     put(game, player + squad::PLAYER_STATUSES_OFFSET, list);
@@ -31,21 +31,21 @@ fn set_statuses(game: &FakeGame, player: u64, index: u64, entries: &[Entry], roo
     }
 }
 
-fn statuses(client: &mut Client, player: u64) -> Vec<Entry> {
+pub(super) fn statuses(client: &mut Client, player: u64) -> Vec<Entry> {
     let list = read_u64(client, player + squad::PLAYER_STATUSES_OFFSET).unwrap();
     let mut read = squad::StatusList::read(list, &client.read(list, squad::LIST_LEN).unwrap()).unwrap();
     read.buffer = client.read(read.begin, read.room() * squad::ENTRY_LEN).unwrap();
     read.entries().unwrap()
 }
 
-fn uid(player: u64) -> u32 {
+pub(super) fn uid(player: u64) -> u32 {
     (player - WORLD) as u32
 }
 
 /// The mover wears 10 and is registered at home. The teammate wears 7, has a
 /// full list and is registered for the World Cup. Only the third team's
 /// player has room for more.
-fn game_with_roster() -> Arc<FakeGame> {
+pub(super) fn game_with_roster() -> Arc<FakeGame> {
     let game = game_with_teams(2);
     for (i, player) in [MOVER, TEAMMATE, RIVAL, THIRD].into_iter().enumerate() {
         let id = uid(player).to_le_bytes();
@@ -77,15 +77,15 @@ fn edit_of(player: u64, number: Option<(u8, Option<u8>)>, groups: &[(u8, bool)])
     }
 }
 
-struct World {
-    game: Arc<FakeGame>,
-    client: Client,
-    session: LiveSession,
+pub(super) struct World {
+    pub game: Arc<FakeGame>,
+    pub client: Client,
+    pub session: LiveSession,
     _folder: tempfile::TempDir,
 }
 
 impl World {
-    fn new(game: Arc<FakeGame>) -> Self {
+    pub(super) fn new(game: Arc<FakeGame>) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let mut client = connect(&game);
         let session = session_in(&folder, &mut client);
@@ -105,11 +105,11 @@ impl World {
         (number(OWN_CONTRACT), number(MATE_CONTRACT))
     }
 
-    fn changes(&mut self) -> usize {
+    pub(super) fn changes(&mut self) -> usize {
         changes_with(&mut self.client, &self.session).len()
     }
 
-    fn restore(&mut self, player: Option<u64>) -> (usize, usize) {
+    pub(super) fn restore(&mut self, player: Option<u64>) -> (usize, usize) {
         let only = player.map(|player| format!("{player:x}"));
         let result = restore_with(&mut self.client, &self.session, only.as_deref()).unwrap();
         (result.restored.len(), result.failed)

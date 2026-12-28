@@ -1,6 +1,8 @@
 pub mod freeze;
+pub mod people;
 pub mod roster;
 mod state;
+pub mod swap;
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -12,9 +14,11 @@ use fm_save::{ATTRIBUTE_COUNT, POSITION_COUNT};
 use serde::{Deserialize, Serialize};
 
 use crate::contract::{self, Layout, Values};
+use crate::person::PersonChange;
 use crate::transfer::{self, Need, Placement, Squads, Team};
 use crate::undo::{
-    self, Change, ContractChange, Payment, Signing, Snapshot, SquadChange, TransferChange, UndoLog,
+    self, Change, ContractChange, Payment, Signing, Snapshot, SquadChange, StaffChange, StaffSwap,
+    TransferChange, UndoLog,
 };
 
 const STEAM_APP_ID: &str = "4530370";
@@ -60,6 +64,7 @@ pub enum LiveError {
     NoAmateur,
     BadFee,
     NumberTaken,
+    AlreadyRelated,
 }
 
 impl LiveError {
@@ -83,6 +88,7 @@ impl LiveError {
             Self::NoAmateur => "live_no_amateur",
             Self::BadFee => "live_bad_fee",
             Self::NumberTaken => "live_number_taken",
+            Self::AlreadyRelated => "live_already_related",
         }
     }
 }
@@ -407,12 +413,69 @@ impl LiveSession {
     /// Stored before the game is touched, so an edit is never left without its
     /// original, even if the app closes straight after.
     fn record(&self, pid: &str, marker: &[u8], change: Change) -> Result<(), LiveError> {
+        self.add_to_log(pid, marker, |log| log.record(change))
+    }
+
+    fn add_to_log(
+        &self,
+        pid: &str,
+        marker: &[u8],
+        add: impl FnOnce(&mut UndoLog),
+    ) -> Result<(), LiveError> {
         let mut log = self.undo.lock().map_err(|_| LiveError::UndoFailed)?;
         if log.pid != pid || log.marker != marker {
             *log = UndoLog::for_game(pid.to_string(), marker.to_vec());
         }
-        log.record(change);
+        add(&mut log);
         log.save(&self.undo_path).map_err(|_| LiveError::UndoFailed)
+    }
+
+    fn record_staff(&self, pid: &str, marker: &[u8], change: StaffChange) -> Result<(), LiveError> {
+        self.add_to_log(pid, marker, |log| log.record_staff(change))
+    }
+
+    fn record_swap(&self, pid: &str, marker: &[u8], swap: StaffSwap) -> Result<(), LiveError> {
+        self.add_to_log(pid, marker, |log| log.record_swap(swap))
+    }
+
+    fn forget_swap(&self, swap: &StaffSwap) {
+        if let Ok(mut log) = self.undo.lock() {
+            log.forget_swap(swap);
+            let _ = log.save(&self.undo_path);
+        }
+    }
+
+    /// The trades of this game between people who are still there.
+    fn current_swaps(&self, client: &mut Client, pid: &str) -> Vec<StaffSwap> {
+        let mut swaps = match self.undo.lock() {
+            Ok(log) if log.pid == pid => log.swaps.clone(),
+            _ => return Vec::new(),
+        };
+        swaps.retain(|swap| {
+            let current = swap.people.iter().all(|one| people::is_staff(client, one.person, one.uid));
+            if !current {
+                self.forget_swap(swap);
+            }
+            current
+        });
+        swaps
+    }
+
+    /// Changed staff of this game who are still there. The others are dropped,
+    /// like players are.
+    fn current_staff(&self, client: &mut Client, pid: &str) -> Vec<StaffChange> {
+        let mut staff = match self.undo.lock() {
+            Ok(log) if log.pid == pid => log.staff.clone(),
+            _ => return Vec::new(),
+        };
+        staff.retain(|change| {
+            let current = people::is_staff(client, change.address, change.uid);
+            if !current {
+                self.forget(change.address);
+            }
+            current
+        });
+        staff
     }
 
     /// The log of this game, which is empty after the game was restarted.
@@ -665,6 +728,8 @@ fn current_changes(client: &mut Client, session: &LiveSession, pid: &str) -> (Ve
         }
         current
     });
+    session.current_staff(client, pid);
+    session.current_swaps(client, pid);
     (marker, changes)
 }
 
@@ -856,6 +921,7 @@ fn apply_edit(
         contract,
         transfer: None,
         squad: SquadChange::default(),
+        person: PersonChange::default(),
     };
     session.record(&pid, &marker, change)?;
     write_state(client, address, &live, &after)?;
@@ -1251,9 +1317,15 @@ fn usual_wage(client: &mut Client, team: &Team) -> u32 {
     wages.get(wages.len() / 2).copied().unwrap_or(0)
 }
 
-/// A name as the game stores it: a pointer to a length and the letters.
+/// The name of a person, which the game keeps in a list of names.
 fn read_name(client: &mut Client, address: u64) -> Option<String> {
-    let name = read_u64(client, address).and_then(|name| read_u64(client, name)).ok()?;
+    let name = read_u64(client, address).ok()?;
+    read_text(client, name)
+}
+
+/// Text as the game stores it: a pointer to a length and the letters.
+fn read_text(client: &mut Client, address: u64) -> Option<String> {
+    let name = read_u64(client, address).ok()?;
     let len = u32::from_le_bytes(client.read(name, 4).ok()?.try_into().ok()?) as usize;
     if !(1..=MAX_NAME_LEN).contains(&len) {
         return None;
@@ -1552,6 +1624,7 @@ fn transfer_with(
         contract: None,
         transfer: Some(transfer),
         squad: SquadChange::default(),
+        person: PersonChange::default(),
     };
     let before = session.log()?;
     session.record(&pid, &marker, change)?;
@@ -1640,6 +1713,9 @@ pub struct LiveChange {
     key: String,
     name: String,
     address: String,
+    uid: Option<u32>,
+    /// Not a player, or two staff members who traded clubs.
+    staff: bool,
 }
 
 /// The players changed in the running game. Process ids get reused, so the
@@ -1653,17 +1729,37 @@ fn changes_with(client: &mut Client, session: &LiveSession) -> Vec<LiveChange> {
         return Vec::new();
     };
     let (marker, changes) = current_changes(client, session, &pid);
-    if !changes.iter().any(|change| has_marker(client, change.address, &marker)) {
-        return Vec::new();
+    let staff = session.current_staff(client, &pid);
+    if changes.iter().any(|change| has_marker(client, change.address, &marker)) {
+        session.remember(pid.clone(), marker);
     }
-    session.remember(pid, marker);
+    let staff = staff.into_iter().map(|change| LiveChange {
+        key: format!("staff|{}", change.uid),
+        name: change.name,
+        address: format!("{:x}", change.address),
+        uid: Some(change.uid),
+        staff: true,
+    });
+    let swaps = session.current_swaps(client, &pid).into_iter().enumerate().flat_map(|(i, swap)| {
+        swap.people.map(|one| LiveChange {
+            key: format!("swap|{i}|{}", one.uid),
+            name: swap.name.clone(),
+            address: format!("{:x}", one.person),
+            uid: Some(one.uid),
+            staff: true,
+        })
+    });
     changes
         .into_iter()
         .map(|change| LiveChange {
             key: change.key,
             name: change.name,
             address: format!("{:x}", change.address),
+            uid: change.uid,
+            staff: false,
         })
+        .chain(staff)
+        .chain(swaps)
         .collect()
 }
 
@@ -1720,6 +1816,7 @@ fn restore_change(
         _ => None,
     };
     roster::restore(client, session, pid, marker, change.address)?;
+    people::restore_player(client, session, pid, marker, change.address, change)?;
     write_state(client, change.address, &live, &target)?;
     apply_writes(client, &contract)?;
     if let Some(transfer) = moved {
@@ -1766,12 +1863,37 @@ fn restore_changes(
             Err(_) => result.failed += 1,
         }
     }
+    let marker = session.cached(&pid).unwrap_or(marker);
+    let mut swaps = session.current_swaps(client, &pid);
+    swaps.retain(|swap| only.is_none_or(|only| swap.involves(only)));
+    if !swaps.is_empty() {
+        // What was changed in a contract after a trade needs its owner of then.
+        for change in session.current_staff(client, &pid) {
+            if only.is_none_or(|only| only == change.address) {
+                let _ = people::restore(client, session, &pid, &marker, change.address, &change.change);
+            }
+        }
+    }
+    for swap in swaps.iter().rev() {
+        match swap::restore(client, session, &pid, swap) {
+            Ok(()) => session.forget_swap(swap),
+            Err(_) => result.failed += 1,
+        }
+    }
+    let staff = session.current_staff(client, &pid);
+    for change in staff.iter().filter(|change| only.is_none_or(|only| only == change.address)) {
+        match people::restore(client, session, &pid, &marker, change.address, &change.change) {
+            Ok(()) => session.forget(change.address),
+            Err(_) => result.failed += 1,
+        }
+    }
     Ok((result, states))
 }
 
 #[cfg(test)]
 mod tests {
     mod freezes;
+    mod people_edits;
     mod roster_edits;
 
     use super::*;

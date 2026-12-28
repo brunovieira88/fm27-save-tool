@@ -242,3 +242,21 @@ h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 .primary { flex: none; height: 32px; padding: 0 16px; border: 0; border-radius: 16px; background: var(--green); color: #fff; font-weight: 600; }
 
 .primary:disabled { opacity: .5; }
+
+.person-groups { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+
+.person-groups .edit-input { flex: none; }
+
+.person-moves { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 2px 18px; }
+
+.person-check { display: flex; gap: 8px; align-items: center; font-size: 13px; line-height: 1.8; }
+
+.person-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--green); }
+
+.person-relations { max-width: 640px; margin: 22px 0; }
+
+.person-name { color: var(--ink); }
+
+.person-add { margin-top: 14px; }
+
+.person-add .transfer-club { margin-top: 8px; }
