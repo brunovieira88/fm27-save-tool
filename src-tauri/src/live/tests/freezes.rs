@@ -78,6 +78,19 @@ fn never_writes_over_someone_else() {
 }
 
 #[test]
+fn stops_everyone_when_another_career_is_opened() {
+    let mut ice = Ice::new();
+    let person = TEAMMATE + transfer::PLAYER_PERSON_OFFSET;
+    ice.game.write(person + transfer::PERSON_UID_OFFSET, &[5u32.to_le_bytes(); 2].concat());
+    let edit = FreezeEdit { name: "Mate".into(), address: format!("{TEAMMATE:x}"), uid: 5, frozen: true };
+    freeze_with(&mut ice.client, &ice.session, &[edit]).unwrap();
+    ice.game.write(person + transfer::PERSON_UID_OFFSET, &[6u32.to_le_bytes(); 2].concat());
+    let before = ice.train(2);
+    keep_with(&mut ice.client, &ice.session).unwrap();
+    assert_eq!((ice.game.value(PACE), ice.active()), (before + 2, vec![false, false]));
+}
+
+#[test]
 fn a_lost_player_is_found_again_only_when_asked() {
     let mut ice = Ice::new();
     name_mover(&ice.game, UID + 1);

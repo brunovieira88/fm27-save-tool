@@ -1487,6 +1487,7 @@ async function loadSquad(club, area) {
   try {
     found = await invoke("live_squad", { team: club.team });
     frozen = await invoke("live_frozen");
+    await refreshChanges();
   } catch (error) {
     if (turn === squadTurn) area.replaceChildren();
     throw error;

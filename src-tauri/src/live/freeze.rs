@@ -148,14 +148,25 @@ fn kept(frozen: &Frozen, live: &Snapshot) -> Option<Snapshot> {
     })
 }
 
-fn put_back(client: &mut Client, marker: &[u8], frozen: &Frozen, address: u64) -> Result<(), LiveError> {
-    let _paused = client.link.pause();
-    if !has_marker(client, address, marker) {
+/// What the game has and what it should have, if the same player is there.
+fn drift(
+    client: &mut Client,
+    marker: &[u8],
+    frozen: &Frozen,
+    address: u64,
+) -> Result<(Snapshot, Snapshot), LiveError> {
+    if marker.is_empty() || !has_marker(client, address, marker) {
         return Err(LiveError::Changed);
     }
     check_person(client, address, Some(frozen.uid))?;
     let live = read_state(client, address)?;
     let target = kept(frozen, &live).ok_or(LiveError::Changed)?;
+    Ok((live, target))
+}
+
+fn put_back(client: &mut Client, marker: &[u8], frozen: &Frozen, address: u64) -> Result<(), LiveError> {
+    let _paused = client.link.pause();
+    let (live, target) = drift(client, marker, frozen, address)?;
     write_state(client, address, &live, &target)
 }
 
@@ -174,14 +185,28 @@ pub(super) fn keep_with(client: &mut Client, session: &LiveSession) -> Result<()
     let before = list.view();
     list.enter(&pid);
     let marker = list.marker.clone();
+    let active = list.players.iter().filter(|player| player.address.is_some()).count();
+    let mut drifted = Vec::new();
     for player in &mut list.players {
         let Some(address) = player.address else {
             continue;
         };
-        let held = !marker.is_empty() && put_back(client, &marker, player, address).is_ok();
-        if !held {
-            player.address = None;
+        match drift(client, &marker, player, address) {
+            Ok((live, target)) if live != target => drifted.push((player.clone(), address)),
+            Ok(_) => {}
+            Err(_) => player.address = None,
         }
+    }
+    // Another career was opened, where someone may be at the old address by
+    // chance.
+    let left = list.players.iter().filter(|player| player.address.is_some()).count();
+    if (active - left) * 2 >= active {
+        list.players.iter_mut().for_each(|player| player.address = None);
+        drifted.clear();
+    }
+    for (player, address) in drifted {
+        // A value that changed again just now waits for the next round.
+        let _ = put_back(client, &marker, &player, address);
     }
     if list.view() != before {
         list.save(&session.freezes.path).map_err(|_| LiveError::UndoFailed)?;
