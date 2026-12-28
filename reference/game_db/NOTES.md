@@ -122,6 +122,25 @@ Offsets contados das posições. Em quem também é da equipa técnica, os ponte
 - **Limite nacional:** `TEAM+80` divisão, `+0xb0` `ACTUAL_COMP`, `[[+0x370]+0x1e0]+0x60` lista de regras, índice no byte `+0x31`. Na regra, grupo no byte `+0x125` e limite no byte `+240`, `99` sem limite.
 - No grupo 8, quando o byte `TEAM+0x28` é 0, o jogo limpa a data dos totais da equipa (`TEAM_DIVISION_SQUAD_SELECTION_TOTAL…`, `+0x1c`), na lista em `CLUB+0xb0`. A app faz o mesmo.
 
+## Estado do jogador na memória
+
+Posições contadas das ratings de posição (P). Nos jogadores que também são equipa técnica, o que está na parte da pessoa fica 248 bytes mais à frente.
+
+| Onde | Campo |
+|---|---|
+| P+264, P+266, P+268 | `i16` ritmo (até 10000), cansaço (−500 é o melhor), condição (até 10000) |
+| P+284 | moral, 1 a 20 (0 em cerca de 50 jogadores) |
+| P−88 | ponteiro para lesões (`begin`, `end`, `cap`) e, a +24, castigos; 0 se não houver |
+| pessoa, P+618 | bit `0x40`: a moral pode ter qualquer valor. O jogo limpa-o sozinho |
+| pessoa, P+610 | bit `0x20`: marca de "congelar" do jogo, ligada em todos |
+| contrato +0x30 | anel com até 10 motivos: contagem em +0, ponteiros em +8, primeiro em +0x58 |
+| contrato +0x5a | satisfação, −100 a 100 |
+
+- Um motivo tem o início em +0 e o fim em +4 (`u16 dia, u16 ano`). Está aberto se o fim for o dia 1 de 1900. Resolver uma queixa é pôr-lhe a data de hoje. A satisfação fica depois dentro de um intervalo que depende da moral.
+- Tirar lesões e castigos é pôr o `end` igual ao `begin`. Os registos ficam na memória e o "Repor original" só os traz de volta se a lista ainda for a mesma.
+- A marca de "congelar" não serve: limpa em 75 490 jogadores durante 30 dias, 86,4% mudaram atributos, contra 87,1% dos outros. Por isso a app volta a pôr os valores enquanto está aberta.
+- Quem vai acabar a carreira por lesão está também numa lista do jogo que a app não muda (15 pessoas no save do Freiburg).
+
 ## Capacidade recomendada
 
 O jogo calcula-a por posição, com pesos por atributo. A app ajusta um modelo por grupo de posições aos jogadores do save, com custo extra acima de 16 e número de posições naturais. Erro médio de 1,8 pontos em jogadores fora do treino.

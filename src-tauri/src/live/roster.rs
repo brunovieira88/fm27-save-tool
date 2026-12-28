@@ -1,16 +1,18 @@
-//! A club's shirt numbers and registrations, read and changed in the running
+//! A club's shirt numbers, registrations and player states, read and changed in the running
 //! game.
 
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::state;
 use super::{
     all_teams, apply_all, check_person, class_name, current_changes, find_team, has_marker,
     learn_marker, parse_address, read_name, read_state, read_team, read_team_id, read_u64, read_uid,
     staff_shift, team_vtable, Client, LiveError, LiveSession, MARKER_LEN,
 };
-use crate::contract::{self, Write};
+use crate::condition::{Shown, StateChange, StateEdit};
+use crate::contract::{self, Date, Write};
 use crate::squad::{self, Entry, Lists, Need, StatusList};
 use crate::transfer::{self, Team};
 use crate::undo::{Change, NumberChange, RegistrationChange, SquadChange};
@@ -59,6 +61,8 @@ struct Member {
     number: Option<u8>,
     /// None for the few players the game keeps no list for.
     entries: Vec<Entry>,
+    /// None when the data makes no sense, and then it cannot be changed.
+    state: Option<Shown>,
 }
 
 struct Roster {
@@ -78,6 +82,8 @@ pub struct RosterPlayer {
     pub can_have_number: bool,
     pub number: Option<u8>,
     pub registered: Vec<u8>,
+    pub state: Option<Shown>,
+    pub frozen: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -110,6 +116,8 @@ pub struct PlayerEdit {
     pub number: Option<NumberEdit>,
     #[serde(default)]
     pub registrations: Vec<RegistrationEdit>,
+    #[serde(default)]
+    pub state: Option<StateEdit>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -132,6 +140,7 @@ struct Plan {
     /// Addresses of the numbers, with the byte before and after.
     numbers: Vec<(u64, u8, u8)>,
     registrations: Vec<(u64, RegistrationChange)>,
+    states: Vec<StateChange>,
 }
 
 fn club_teams(client: &mut Client, club: u64) -> Result<Vec<u64>, LiveError> {
@@ -243,7 +252,8 @@ fn read_member(
         Err(error) => return Err(error),
     };
     let uid = read_uid(client, player)?;
-    Ok(Member { player, uid, in_team, number_at, number, entries })
+    let state = state::read(client, player).ok().map(|state| state.shown);
+    Ok(Member { player, uid, in_team, number_at, number, entries, state })
 }
 
 /// Everyone who plays for one of the club's teams, B teams included. Players
@@ -372,6 +382,7 @@ pub(super) fn roster_with(
     let main = find_team(client, session, &pid, team)?;
     let roster = read_roster(client, main, team, &marker)?;
     let groups = roster_groups(client, &roster);
+    let frozen = session.freezes.uids();
     let players = roster
         .members
         .iter()
@@ -383,6 +394,8 @@ pub(super) fn roster_with(
             can_have_number: member.number_at.is_some(),
             number: member.number,
             registered: squad::groups_of(&member.entries, roster.team.address),
+            state: member.state,
+            frozen: frozen.contains(&member.uid),
         })
         .collect();
     Ok(RosterView { players, groups })
@@ -399,6 +412,7 @@ fn plan_writes(
     for &(address, from, to) in &plan.numbers {
         writes.push(Write::new(address, &[from], &[to]));
     }
+    writes.extend(state::writes(client, &plan.states)?);
     let mut players: Vec<u64> = Vec::new();
     for player in plan.registrations.iter().map(|(player, _)| player).chain(donors) {
         if !players.contains(player) {
@@ -603,8 +617,12 @@ fn check_numbers(roster: &Roster, plan: &Plan) -> Result<(), LiveError> {
     Ok(())
 }
 
-pub fn edit_roster(session: &LiveSession, edit: &RosterEdit) -> Result<(), LiveError> {
-    edit_roster_with(&mut Client::connect()?, session, edit)
+pub fn edit_roster(
+    session: &LiveSession,
+    edit: &RosterEdit,
+    today: Option<Date>,
+) -> Result<(), LiveError> {
+    edit_roster_with(&mut Client::connect()?, session, edit, today)
 }
 
 fn change_for(
@@ -632,6 +650,7 @@ pub(super) fn edit_roster_with(
     client: &mut Client,
     session: &LiveSession,
     edit: &RosterEdit,
+    today: Option<Date>,
 ) -> Result<(), LiveError> {
     let pid = client.pid()?;
     let marker = session.cached(&pid).ok_or(LiveError::NotFound)?;
@@ -647,7 +666,11 @@ pub(super) fn edit_roster_with(
             .iter()
             .find(|member| member.player == address && member.uid == player.uid)
             .ok_or(LiveError::Changed)?;
-        let change = squad_change(&roster, member, player)?;
+        let mut change = squad_change(&roster, member, player)?;
+        if let Some(edit) = &player.state {
+            change.states = state::changes(client, address, edit, today)?;
+        }
+        plan.states.extend(change.states.iter().cloned());
         plan.numbers.extend(change.number.as_ref().map(planned_number));
         for registration in &change.registrations {
             if registration.group == squad::DOMESTIC {
@@ -695,7 +718,7 @@ pub(super) fn restore(
     let member =
         roster.members.iter().find(|member| member.player == player).ok_or(LiveError::Changed)?;
 
-    let mut plan = Plan::default();
+    let mut plan = Plan { states: state::undone(client, &squad.states), ..Default::default() };
     let mut traded = None;
     if let Some(number) = &squad.number {
         let live = squad::number_byte(member.number);
@@ -718,7 +741,7 @@ pub(super) fn restore(
                     .ok_or(LiveError::Changed)?;
                 let number = number_change(holder, member.number)?;
                 plan.numbers.push(planned_number(&number));
-                let squad = SquadChange { number: Some(number), registrations: Vec::new() };
+                let squad = SquadChange { number: Some(number), ..Default::default() };
                 traded = Some(change_for(client, &known.key, &known.name, holder, squad)?);
             }
         }
@@ -774,11 +797,12 @@ pub(super) fn plan_everyone(
                 uid: member.uid,
                 number: None,
                 registrations: vec![RegistrationEdit { group: group.id, registered: true }],
+                state: None,
             };
             let change = squad_change(&roster, member, &edit).unwrap();
             let registrations = vec![(member.player, change.registrations[0].clone())];
             let domestic = (group.id == squad::DOMESTIC).then_some(roster.team.address);
-            let plan = Plan { domestic, numbers: Vec::new(), registrations };
+            let plan = Plan { domestic, registrations, ..Default::default() };
             let outcome = find_donors(client, session, &pid, &marker, &club, &plan).map(|donors| {
                 let writes = plan_writes(client, &plan, &donors).unwrap().unwrap();
                 format!("{} donors, {} writes", donors.len(), writes.len())

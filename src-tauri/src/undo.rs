@@ -4,6 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::condition::{self, StateChange};
 use crate::contract;
 use crate::squad::Entry;
 use crate::transfer::Placement;
@@ -86,11 +87,14 @@ pub struct RegistrationChange {
 pub struct SquadChange {
     pub number: Option<NumberChange>,
     pub registrations: Vec<RegistrationChange>,
+    /// Fitness, morale, injuries, bans and complaints.
+    #[serde(default)]
+    pub states: Vec<StateChange>,
 }
 
 impl SquadChange {
     fn is_empty(&self) -> bool {
-        self.number.is_none() && self.registrations.is_empty()
+        self.number.is_none() && self.registrations.is_empty() && self.states.is_empty()
     }
 }
 
@@ -179,6 +183,7 @@ fn record_squad(known: &mut SquadChange, change: SquadChange) {
             None => known.registrations.push(change),
         }
     }
+    condition::record(&mut known.states, change.states);
     known.number.take_if(|number| number.original == number.applied);
     known.registrations.retain(|registration| registration.original != registration.applied);
 }
@@ -259,7 +264,9 @@ pub fn restored(change: &Change, live: &Snapshot) -> Option<Snapshot> {
     }
     let values = || live.block.iter().zip(&original.block).zip(&applied.block);
     let unknown = values().filter(|((live, original), applied)| live != original && live != applied);
-    if unknown.count() > RESTORE_TOLERANCE {
+    // Without an edit of its own the block is not written, and training may
+    // have changed any of it.
+    if original.block != applied.block && unknown.count() > RESTORE_TOLERANCE {
         return None;
     }
     let block = values()

@@ -12,7 +12,26 @@ const TEXT = {
     transfer: "Transferir",
     squad: "Plantel",
     squadClub: "Clube",
-    squadHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. Podes mudar números e inscrições em qualquer altura, mesmo fora dos prazos.",
+    squadHint: "Grava uma cópia da carreira antes e deixa o jogo parado num ecrã, sem avançar dias. Podes mudar números e inscrições em qualquer altura, mesmo fora dos prazos, e o estado dos jogadores.",
+    stateCondition: "Condição %",
+    stateSharpness: "Ritmo %",
+    stateMorale: "Moral (1–20)",
+    stateInjured: "Lesão",
+    stateBanned: "Castigo",
+    stateUnhappy: "Queixas",
+    stateTeam: "Toda a equipa:",
+    stateHeal: "Curar lesões",
+    stateUnban: "Tirar castigos",
+    stateCalm: "Resolver queixas",
+    stateHappy: "Moral no máximo",
+    stateFit: "Condição e ritmo a 100%",
+    stateFrozen: "Congelar",
+    stateFreezeAll: "Congelar atributos",
+    stateThawAll: "Descongelar atributos",
+    freezeHint: "Congelar mantém os atributos e a capacidade atual como estão. Só funciona enquanto esta app estiver aberta.",
+    freezeLost: (names) => `Deixaram de estar congelados, porque o jogo ou a carreira foi aberta de novo: ${names}. Retoma só se tiveres aberta a mesma carreira.`,
+    freezeResume: "Retomar",
+    freezeForget: "Esquecer",
     squadLoading: "A ler o plantel no jogo…",
     squadEmpty: "Este clube não tem jogadores no jogo.",
     squadNoGroups: "Este clube não tem competições com inscrição neste momento.",
@@ -202,7 +221,26 @@ const TEXT = {
     transfer: "Transfer",
     squad: "Squad",
     squadClub: "Club",
-    squadHint: "Save a copy of the career first and leave the game on one screen, without advancing days. Numbers and registrations can be changed at any time, even outside the windows.",
+    squadHint: "Save a copy of the career first and leave the game on one screen, without advancing days. Numbers and registrations can be changed at any time, even outside the windows, and so can the state of the players.",
+    stateCondition: "Condition %",
+    stateSharpness: "Sharpness %",
+    stateMorale: "Morale (1–20)",
+    stateInjured: "Injury",
+    stateBanned: "Ban",
+    stateUnhappy: "Complaints",
+    stateTeam: "Whole team:",
+    stateHeal: "Heal injuries",
+    stateUnban: "Remove bans",
+    stateCalm: "Settle complaints",
+    stateHappy: "Highest morale",
+    stateFit: "Condition and sharpness at 100%",
+    stateFrozen: "Freeze",
+    stateFreezeAll: "Freeze attributes",
+    stateThawAll: "Unfreeze attributes",
+    freezeHint: "Freezing keeps the attributes and the current ability as they are. It only works while this app is open.",
+    freezeLost: (names) => `No longer frozen, because the game or the career was opened again: ${names}. Resume only if the same career is open.`,
+    freezeResume: "Resume",
+    freezeForget: "Forget",
     squadLoading: "Reading the squad in the game…",
     squadEmpty: "This club has no players in the game.",
     squadNoGroups: "This club has no competitions with registration right now.",
@@ -1144,11 +1182,18 @@ function squadDraft({ player, ...live }) {
     key: player ? playerKey(player) : `uid:${live.uid}`,
     number: live.number,
     registered: new Set(live.registered),
+    state: live.state && { ...live.state },
+    controls: {},
+    frozen: live.frozen,
   };
 }
 
 function numberChanged(draft) {
   return draft.number !== draft.live.number;
+}
+
+function stateChanged({ state, live }) {
+  return Boolean(state) && Object.keys(state).some((field) => state[field] !== live.state[field]);
 }
 
 function registrationChanges(draft, groups) {
@@ -1157,10 +1202,16 @@ function registrationChanges(draft, groups) {
     .filter(({ group: id, registered }) => registered !== draft.live.registered.includes(id));
 }
 
+function freezeEdits({ drafts }) {
+  return drafts
+    .filter((draft) => draft.frozen !== draft.live.frozen)
+    .map(({ name, live, frozen }) => ({ name, address: live.address, uid: live.uid, frozen }));
+}
+
 function squadEdits({ drafts, groups }) {
   return drafts
     .map((draft) => ({ draft, registrations: registrationChanges(draft, groups) }))
-    .filter(({ draft, registrations }) => numberChanged(draft) || registrations.length)
+    .filter(({ draft, registrations }) => numberChanged(draft) || stateChanged(draft) || registrations.length)
     .map(({ draft, registrations }) => ({
       key: draft.key,
       name: draft.name,
@@ -1168,6 +1219,7 @@ function squadEdits({ drafts, groups }) {
       uid: draft.live.uid,
       number: numberChanged(draft) ? { before: draft.live.number, after: draft.number } : null,
       registrations,
+      state: stateChanged(draft) ? { before: draft.live.state, after: draft.state } : null,
     }));
 }
 
@@ -1192,12 +1244,14 @@ function showSquadState(form) {
   const messages = [];
   let valid = true;
   for (const draft of drafts) {
+    draft.freezeBox.checked = draft.frozen;
+    if (!showPlayerState(draft)) valid = false;
     const { input } = draft;
     if (!input) continue;
     const holder = numberHolder(drafts, draft);
     if (document.activeElement !== input) input.value = draft.number ?? "";
     input.classList.toggle("changed", numberChanged(draft) && !draft.invalid);
-    input.classList.toggle("invalid", Boolean(holder) || draft.invalid);
+    input.classList.toggle("invalid", Boolean(holder || draft.invalid));
     if (draft.invalid) valid = false;
     if (!holder) continue;
     valid = false;
@@ -1218,10 +1272,10 @@ function showSquadState(form) {
     counts.get(id).classList.toggle("over", over);
     if (over) messages.push(make("p", text.overLimit(groupName(id), limit), "meta"));
   }
-  const edits = squadEdits(form);
-  if (edits.length) messages.push(make("p", text.squadChanges(edits.length), "meta"));
+  const edited = new Set([...squadEdits(form), ...freezeEdits(form)].map(({ uid }) => uid));
+  if (edited.size) messages.push(make("p", text.squadChanges(edited.size), "meta"));
   notes.replaceChildren(...messages);
-  apply.disabled = !valid || edits.length === 0;
+  apply.disabled = !valid || edited.size === 0;
 }
 
 function numberCell(form, draft) {
@@ -1247,6 +1301,118 @@ function numberCell(form, draft) {
   return cell;
 }
 
+// Lowest and highest value of each number the editor accepts.
+const STATE_NUMBERS = { condition: [10, 100], sharpness: [35, 100], morale: [1, 20] };
+const STATE_MARKS = ["injured", "banned", "unhappy"];
+const STATE_LABELS = {
+  condition: "stateCondition",
+  sharpness: "stateSharpness",
+  morale: "stateMorale",
+  injured: "stateInjured",
+  banned: "stateBanned",
+  unhappy: "stateUnhappy",
+};
+const STATE_FIELDS = Object.keys(STATE_LABELS);
+
+function stateFieldValid({ state, live }, field) {
+  const [min, max] = STATE_NUMBERS[field];
+  return state[field] === live.state[field] || validNumber(state[field], min, max);
+}
+
+function showPlayerState(draft) {
+  let valid = true;
+  for (const [field, control] of Object.entries(draft.controls)) {
+    const value = draft.state[field];
+    if (control.type === "checkbox") {
+      control.checked = value;
+      continue;
+    }
+    const fieldValid = stateFieldValid(draft, field);
+    if (document.activeElement !== control) control.value = value ?? "";
+    control.classList.toggle("changed", fieldValid && value !== draft.live.state[field]);
+    control.classList.toggle("invalid", !fieldValid);
+    valid &&= fieldValid;
+  }
+  return valid;
+}
+
+function stateCell(form, draft, field) {
+  const cell = make("td");
+  const mark = STATE_MARKS.includes(field);
+  // There is nothing to take away from a player without one.
+  if (!draft.state || (mark && !draft.live.state[field])) {
+    cell.textContent = mark && draft.state ? "" : "–";
+    return cell;
+  }
+  const control = make("input", undefined, mark ? undefined : "edit-input");
+  control.type = mark ? "checkbox" : "number";
+  if (!mark) [control.min, control.max] = STATE_NUMBERS[field];
+  control.setAttribute("aria-label", `${draft.name}: ${text[STATE_LABELS[field]]}`);
+  control.addEventListener("input", () => {
+    if (mark) draft.state[field] = control.checked;
+    else draft.state[field] = control.value === "" ? null : Number(control.value);
+    // Healing also rests the player, as in the game.
+    if (field === "injured" && !control.checked) Object.assign(draft.state, { condition: 100, sharpness: 100 });
+    showSquadState(form);
+  });
+  draft.controls[field] = control;
+  cell.append(control);
+  return cell;
+}
+
+function freezeCell(form, draft) {
+  const [cell, box] = [make("td"), make("input")];
+  box.type = "checkbox";
+  box.setAttribute("aria-label", `${draft.name}: ${text.stateFrozen}`);
+  box.addEventListener("change", () => {
+    draft.frozen = box.checked;
+    showSquadState(form);
+  });
+  draft.freezeBox = box;
+  cell.append(box);
+  return cell;
+}
+
+function lostFreezes(frozen, reload) {
+  const lost = frozen.filter((player) => !player.active);
+  if (!lost.length) return [];
+  const area = make("p", `${text.freezeLost(lost.map(({ name }) => name).join(", "))} `, "meta");
+  const run = (command) => () => invoke(command).then(reload).catch(fail);
+  area.append(
+    titleButton(text.freezeResume, run("live_freeze_resume")),
+    " ",
+    titleButton(text.freezeForget, run("live_freeze_forget")),
+  );
+  return [area];
+}
+
+function teamStateButtons(form) {
+  const bar = make("div", undefined, "squad-state");
+  const actions = [
+    [text.stateHeal, ({ injured }) => injured && { injured: false, condition: 100, sharpness: 100 }],
+    [text.stateUnban, () => ({ banned: false })],
+    [text.stateCalm, () => ({ unhappy: false })],
+    [text.stateHappy, () => ({ morale: STATE_NUMBERS.morale[1] })],
+    [text.stateFit, () => ({ condition: 100, sharpness: 100 })],
+  ];
+  bar.append(make("span", text.stateTeam, "meta"));
+  for (const [label, change] of actions) {
+    bar.append(titleButton(label, () => {
+      for (const { state } of form.drafts.filter((draft) => draft.live.inTeam && draft.state)) {
+        Object.assign(state, change(state));
+      }
+      showSquadState(form);
+    }));
+  }
+  for (const [label, frozen] of [[text.stateFreezeAll, true], [text.stateThawAll, false]]) {
+    bar.append(titleButton(label, () => {
+      for (const draft of form.drafts.filter(({ live }) => live.inTeam)) draft.frozen = frozen;
+      showSquadState(form);
+    }));
+  }
+  return bar;
+}
+
 function registrationCell(form, draft, id) {
   const cell = make("td");
   const box = make("input");
@@ -1266,6 +1432,7 @@ function squadTable(form) {
   const table = make("table", undefined, "squad");
   const head = make("tr");
   head.append(make("th", text.squadPlayer), make("th", text.squadNumber));
+  head.append(...STATE_FIELDS.map((field) => make("th", text[STATE_LABELS[field]])), make("th", text.stateFrozen));
   for (const { id } of form.groups) {
     const count = make("span", "", "squad-count");
     form.counts.set(id, count);
@@ -1277,7 +1444,7 @@ function squadTable(form) {
     const row = make("tr");
     const name = make("td", draft.name);
     if (!draft.live.inTeam) name.append(make("span", ` ${text.squadOtherTeam}`, "squad-note"));
-    row.append(name, numberCell(form, draft), ...form.groups.map(({ id }) => registrationCell(form, draft, id)));
+    row.append(name, numberCell(form, draft), ...STATE_FIELDS.map((field) => stateCell(form, draft, field)), freezeCell(form, draft), ...form.groups.map(({ id }) => registrationCell(form, draft, id)));
     return row;
   });
   const [header, body] = [make("thead"), make("tbody")];
@@ -1298,7 +1465,9 @@ async function applySquad(club, form, area) {
   controls.forEach((control) => { control.disabled = true; });
   form.apply.textContent = text.applying;
   try {
-    await invoke("live_squad_apply", { edit: { team: club.team, players: squadEdits(form) } });
+    const [players, freezes] = [squadEdits(form), freezeEdits(form)];
+    if (freezes.length) await invoke("live_freeze", { players: freezes });
+    if (players.length) await invoke("live_squad_apply", { edit: { team: club.team, players } });
   } catch (error) {
     controls.forEach((control) => { control.disabled = false; });
     form.apply.textContent = text.apply;
@@ -1314,8 +1483,10 @@ async function loadSquad(club, area) {
   const turn = ++squadTurn;
   area.replaceChildren(make("p", text.squadLoading, "meta"));
   let found;
+  let frozen;
   try {
     found = await invoke("live_squad", { team: club.team });
+    frozen = await invoke("live_frozen");
   } catch (error) {
     if (turn === squadTurn) area.replaceChildren();
     throw error;
@@ -1330,10 +1501,12 @@ async function loadSquad(club, area) {
   apply.type = "button";
   const form = { drafts: players.map(squadDraft).sort(compareDrafts), groups, apply, notes: make("div"), counts: new Map() };
   apply.addEventListener("click", () => applySquad(club, form, area).catch(fail));
+  const body = make("div", undefined, "squad-body");
   const actions = make("div", undefined, "edit-actions squad-actions");
   actions.append(apply, form.notes);
+  body.append(squadTable(form), actions);
   const empty = groups.length ? [] : [make("p", text.squadNoGroups, "meta")];
-  area.replaceChildren(...empty, squadTable(form), actions);
+  area.replaceChildren(...lostFreezes(frozen, () => loadSquad(club, area)), teamStateButtons(form), make("p", text.freezeHint, "meta"), ...empty, body);
   showSquadState(form);
 }
 
