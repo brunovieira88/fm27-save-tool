@@ -15,8 +15,9 @@ html, body { height: 100%; margin: 0; }
 
 body {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
-  overflow: hidden;
+  grid-template-rows: auto auto auto minmax(220px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden auto;
   background: #fff;
   color: var(--ink);
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
@@ -29,11 +30,11 @@ button { font: inherit; cursor: default; }
 
 button:focus-visible, input:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 
-header { display: flex; gap: 14px; align-items: center; padding: 14px; }
+header { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 14px; }
 
 #search {
   flex: 1;
-  min-width: 140px;
+  min-width: 200px;
   height: 38px;
   padding: 0 14px;
   border: 0;
@@ -47,6 +48,7 @@ header { display: flex; gap: 14px; align-items: center; padding: 14px; }
 
 main {
   display: grid;
+  grid-row: 4;
   grid-template-columns: 260px minmax(0, 1fr);
   min-height: 0;
 }
@@ -59,8 +61,10 @@ main {
 
 #filters {
   display: flex;
+  grid-row: 3;
   flex-direction: column;
   gap: 10px;
+  min-height: 120px;
   max-height: 45vh;
   margin: 0 14px 12px;
   padding: 12px;
@@ -133,7 +137,7 @@ select { padding: 0 6px; }
 
 .row[aria-current="true"], .row[aria-current="true"] span:last-child { background: var(--green); color: #fff; }
 
-#detail { padding: 2px 24px 24px; overflow-y: auto; user-select: text; }
+#detail { container-type: inline-size; padding: 2px 24px 24px; overflow-y: auto; user-select: text; }
 
 .title { display: flex; gap: 14px; align-items: baseline; justify-content: space-between; }
 
@@ -165,6 +169,11 @@ select { padding: 0 6px; }
 
 .squad-body { width: max-content; min-width: 100%; }
 
+/* The table can be wider than the window; what surrounds it stays in view. */
+.squad-body > :is(p, .squad-state) { position: sticky; left: 0; max-width: 100cqw; }
+
+.squad-actions > * { position: sticky; left: 0; }
+
 .squad { margin: 0 0 14px -24px; border-collapse: collapse; font-size: 13px; }
 
 .squad th { padding: 4px 14px 6px 0; color: var(--secondary); font-weight: 500; text-align: left; vertical-align: bottom; }
@@ -172,6 +181,8 @@ select { padding: 0 6px; }
 .squad td { padding: 3px 14px 3px 0; }
 
 .squad :is(th, td):first-child { position: sticky; left: -24px; z-index: 1; padding-left: 24px; background: #fff; }
+
+.squad td:first-child { max-width: 200px; overflow-wrap: anywhere; }
 
 .squad-count { display: block; font-variant-numeric: tabular-nums; }
 
@@ -203,7 +214,12 @@ select { padding: 0 6px; }
 
 .edit-input.edit-colour { padding: 2px; }
 
-.edit-input.edit-select { width: auto; max-width: 240px; text-align: left; }
+.edit-input.edit-select { width: auto; max-width: min(240px, 100%); margin-left: auto; text-align: left; }
+
+/* A long choice goes below its label when both do not fit side by side. */
+.edit-stat:has(> .edit-select) { flex-wrap: wrap; row-gap: 0; }
+
+.clause-row > .edit-select { margin-left: 0; }
 
 h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 
@@ -213,13 +229,15 @@ h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 
 .value { font-size: 15px; font-weight: 500; }
 
+.title, .facts, .groups { max-width: 1100px; }
+
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 28px; margin-bottom: 20px; }
 
 .fact { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; line-height: 1.7; }
 
 .fact span { color: var(--secondary); white-space: nowrap; }
 
-.fact b { min-width: 0; overflow: hidden; font-weight: 500; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.fact b { min-width: 0; font-weight: 500; text-align: right; overflow-wrap: anywhere; }
 
 .groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 28px; align-items: start; }
 
@@ -235,9 +253,9 @@ h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 
 .mid { color: var(--yellow); font-weight: 600; }
 
-#status { margin: -6px 14px 10px; color: var(--secondary); font-size: 12px; }
+#status { grid-row: 2; margin: -6px 14px 10px; color: var(--secondary); font-size: 12px; }
 
-#save { flex: 0 1 260px; min-width: 110px; height: 32px; background: var(--fill); }
+#save { flex: 0 1 auto; min-width: 110px; max-width: 360px; height: 32px; background: var(--fill); }
 
 .link { flex: none; padding: 0; border: 0; background: none; color: var(--green); font-weight: 500; }
 
@@ -245,11 +263,11 @@ h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 
 .primary:disabled { opacity: .5; }
 
-.person-groups { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.person-groups { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); max-width: 1500px; }
 
-.person-groups .edit-input { flex: none; }
+.person-groups .edit-input:not(.edit-select) { flex: none; }
 
-.person-moves { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 2px 18px; }
+.person-moves { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); gap: 2px 18px; }
 
 .person-check { display: flex; gap: 8px; align-items: center; font-size: 13px; line-height: 1.8; }
 
@@ -261,6 +279,16 @@ h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 
 .person-add { margin-top: 14px; }
 
+.person-add .clause-fields { flex-wrap: wrap; }
+
 .person-add .transfer-club { margin-top: 8px; }
 
 .subjects { display: flex; gap: 6px; margin: 8px 0; }
+
+@media (max-width: 759px) {
+  main { grid-template-columns: 210px minmax(0, 1fr); }
+}
+
+@media (max-width: 859px) {
+  .facts, .groups { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+}
