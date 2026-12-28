@@ -198,6 +198,38 @@ fn a_loaned_player_has_the_number_in_the_loan() {
     assert!(!away.players[0].can_have_number);
 }
 
+/// The teammate has a contract with the old team and plays for its B team,
+/// which is a club of its own.
+#[test]
+fn a_b_team_player_counts_for_the_club_with_the_contract() {
+    let game = game_with_roster();
+    set_team(&game, OLD_TEAM, TEAM_ID, &[MOVER], 2);
+    set_team(&game, THIRD_TEAM, 30, &[THIRD, TEAMMATE], 3);
+    let mut second = contract_object(THIRD_TEAM, 0, 0, 0);
+    let person = TEAMMATE + transfer::PLAYER_PERSON_OFFSET;
+    second[contract::PERSON_OFFSET..][..8].copy_from_slice(&person.to_le_bytes());
+    game.write(LOAN, &second);
+    put(&game, AGREEMENTS + 8, LOAN);
+    put(&game, TEAMMATE + transfer::PLAYER_AGREEMENTS_OFFSET, AGREEMENTS);
+    let mut world = World::new(game);
+    let vtable = world.client.read(OLD_TEAM, MARKER_LEN).unwrap();
+    let club = read_team(&mut world.client, OLD_TEAM, &vtable).unwrap().club;
+    let list = club + 0x1c0;
+    put(&world.game, list, THIRD_TEAM);
+    put(&world.game, club + 0x30, list);
+    put(&world.game, club + 0x38, list + 8);
+
+    let players: Vec<_> =
+        world.view().players.iter().map(|p| (p.uid, p.in_team, p.number)).collect();
+    assert_eq!(players, [(uid(MOVER), true, Some(10)), (uid(TEAMMATE), false, Some(7))]);
+    let taken = world.apply(vec![edit_of(MOVER, Some((10, Some(7))), &[])]);
+    assert_eq!(taken, Err(LiveError::NumberTaken));
+    world.apply(vec![edit_of(TEAMMATE, Some((7, Some(8))), &[(squad::DOMESTIC, true)])]).unwrap();
+    assert_eq!(world.numbers(), (10, 8));
+    assert_eq!(world.restore(Some(TEAMMATE)), (1, 0));
+    assert_eq!((world.numbers(), world.changes()), ((10, 7), 0));
+}
+
 #[test]
 fn registers_with_another_clubs_room_and_puts_it_back() {
     let mut world = World::new(game_with_roster());
@@ -411,4 +443,62 @@ fn rehearses_roster_edits_on_the_running_game() {
         assert_eq!((restored.len(), wrong.count()), (statuses_before.len(), 0));
         println!("  same entries for everyone, {moved} in another order");
     }
+}
+
+/// Writes to the game. FM27_WRITE says what: `look`, `apply` or `restore`.
+/// The record is kept in FM27_LOG, so that a restore works in a later run.
+#[test]
+#[ignore = "writes to the open FM27; needs FM27_SAVE, FM27_LOG and FM27_WRITE"]
+fn trades_numbers_and_registers_in_the_running_game() {
+    let step = std::env::var("FM27_WRITE").unwrap();
+    let blocks = learning_blocks_of_save();
+    let mut client = Client::connect().unwrap();
+    let session = LiveSession::with_log(std::env::var("FM27_LOG").unwrap().into());
+    let ids: Vec<u32> =
+        std::env::var("FM27_UIDS").unwrap().split(',').map(|uid| uid.parse().unwrap()).collect();
+    let show = |when: &str, view: &RosterView| {
+        for player in view.players.iter().filter(|player| ids.contains(&player.uid)) {
+            println!("{when}: {} {:?} {:?} {:?}", player.uid, player.name, player.number, player.registered);
+        }
+        for group in &view.groups {
+            let count = view.players.iter().filter(|p| p.registered.contains(&group.id)).count();
+            println!("{when}: group {} has {count} of {:?}", group.id, group.limit);
+        }
+    };
+    let view = roster_with(&mut client, &session, 764, &blocks).unwrap();
+    show("before", &view);
+    let find = |uid: u32| view.players.iter().find(|player| player.uid == uid).unwrap();
+    let edit = |uid: u32, number: Option<NumberEdit>, registrations: Vec<RegistrationEdit>| PlayerEdit {
+        key: uid.to_string(),
+        name: find(uid).name.clone().unwrap(),
+        address: find(uid).address.clone(),
+        uid,
+        number,
+        registrations,
+    };
+    let marker = session.cached(&client.pid().unwrap()).unwrap();
+    let statuses = everyones_statuses(&mut client, &marker);
+    match step.as_str() {
+        "apply" => {
+            let [first, second] = [find(ids[0]).number, find(ids[1]).number];
+            assert!(first.is_some() && second.is_some());
+            let group = std::env::var("FM27_GROUP").map_or(WORLD_CUP, |group| group.parse().unwrap());
+            assert!(!find(ids[2]).registered.contains(&group));
+            let players = vec![
+                edit(ids[0], Some(NumberEdit { before: first, after: second }), Vec::new()),
+                edit(ids[1], Some(NumberEdit { before: second, after: first }), Vec::new()),
+                edit(ids[2], None, vec![RegistrationEdit { group, registered: true }]),
+            ];
+            edit_roster_with(&mut client, &session, &RosterEdit { team: 764, players }).unwrap();
+        }
+        "restore" => {
+            let result = restore_with(&mut client, &session, None).unwrap();
+            println!("restored {}, failed {}", result.restored.len(), result.failed);
+        }
+        _ => return,
+    }
+    let after = everyones_statuses(&mut client, &marker);
+    let changed: Vec<_> = after.iter().filter(|(player, now)| statuses.get(player) != Some(*now)).collect();
+    println!("statuses changed for {} of {}", changed.len(), after.len());
+    show("after", &roster_with(&mut client, &session, 764, &blocks).unwrap());
 }

@@ -39,6 +39,10 @@ const TOTALS_DATE_OFFSET: u64 = 0x1c;
 const NO_DATE: [u8; 4] = [1, 0, 0x6c, 7];
 /// The contract itself, then the loan and the B team contract.
 const NUMBERED_AGREEMENTS: u64 = 2;
+/// Among the agreements, after the loan.
+const B_TEAM_AGREEMENT: u64 = 1;
+/// A list of the club's B teams, which are clubs of their own in the game.
+const CLUB_B_TEAMS_OFFSET: u64 = 0x30;
 /// How many times to look for lists to trade with before giving up. What is
 /// found the first time is nearly always enough.
 const DONOR_ROUNDS: usize = 5;
@@ -145,6 +149,34 @@ fn read_pointers(client: &mut Client, list: u64, max: u64) -> Result<Vec<u64>, L
     (0..count).map(|i| read_u64(client, begin + i * MARKER_LEN as u64)).collect()
 }
 
+/// The teams of the player's agreements, by kind.
+fn agreement_team(client: &mut Client, player: u64, kind: u64) -> Result<Option<u64>, LiveError> {
+    let shift = staff_shift(client, player);
+    let agreements = read_u64(client, player + transfer::PLAYER_AGREEMENTS_OFFSET + shift)?;
+    if agreements == 0 {
+        return Ok(None);
+    }
+    match read_u64(client, agreements + kind * MARKER_LEN as u64)? {
+        0 => Ok(None),
+        contract => read_u64(client, contract + contract::CLUB_OFFSET as u64).map(Some),
+    }
+}
+
+/// The team whose club gives the player a number: the one with the contract
+/// for someone in a B team, and otherwise the one the player is in.
+fn home_team(client: &mut Client, player: u64) -> Result<u64, LiveError> {
+    let team = read_u64(client, player - transfer::PLAYER_TEAM_OFFSET)?;
+    if agreement_team(client, player, B_TEAM_AGREEMENT)? != Some(team) {
+        return Ok(team);
+    }
+    let shift = staff_shift(client, player);
+    let contract = read_u64(client, player + contract::POINTER_OFFSET + shift)?;
+    if contract == 0 {
+        return Ok(team);
+    }
+    read_u64(client, contract + contract::CLUB_OFFSET as u64)
+}
+
 fn status_header(client: &mut Client, player: u64) -> Result<StatusList, LiveError> {
     let shift = staff_shift(client, player);
     let address = read_u64(client, player + squad::PLAYER_STATUSES_OFFSET + shift)?;
@@ -214,8 +246,8 @@ fn read_member(
     Ok(Member { player, uid, in_team, number_at, number, entries })
 }
 
-/// Everyone who plays for one of the club's teams. Players out on loan are
-/// listed by the club too, but play for another one.
+/// Everyone who plays for one of the club's teams, B teams included. Players
+/// out on loan are listed by the club too, but play for another one.
 fn read_roster(
     client: &mut Client,
     team: Team,
@@ -224,14 +256,26 @@ fn read_roster(
 ) -> Result<Roster, LiveError> {
     let teams = club_teams(client, team.club)?;
     let known: HashSet<u64> = teams.iter().copied().collect();
+    let b_teams = read_pointers(client, team.club + CLUB_B_TEAMS_OFFSET, transfer::MAX_CLUB_TEAMS)?;
     let mut members: Vec<Member> = Vec::new();
-    for address in teams {
+    let mut seen = HashSet::new();
+    for address in teams.into_iter().chain(b_teams) {
+        if !seen.insert(address) {
+            continue;
+        }
         let squad = read_team(client, address, &team.vtable)?;
         for start in squad.players() {
             let player = start + transfer::PLAYER_START_OFFSET;
             let plays_for = read_u64(client, player - transfer::PLAYER_TEAM_OFFSET)?;
             if plays_for != address || !has_marker(client, player, marker) {
                 continue;
+            }
+            // A B team also has players of its own.
+            if !known.contains(&address) {
+                match home_team(client, player) {
+                    Ok(home) if known.contains(&home) => {}
+                    _ => continue,
+                }
             }
             // Someone whose data makes no sense cannot be changed.
             if let Ok(member) = read_member(client, player, address == team.address, &known) {
@@ -644,7 +688,7 @@ pub(super) fn restore(
     }
     check_person(client, player, change.uid)?;
     let vtable = team_vtable(client, session, pid)?;
-    let team = read_u64(client, player - transfer::PLAYER_TEAM_OFFSET)?;
+    let team = home_team(client, player)?;
     let team = read_team(client, team, &vtable)?;
     let id = read_team_id(client, team.address)?;
     let roster = read_roster(client, team, id, marker)?;
