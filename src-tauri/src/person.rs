@@ -48,6 +48,7 @@ pub enum Base {
     Finance,
     /// Only the clubs whose finances the game follows closely.
     Budget,
+    Stadium,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,12 +60,14 @@ pub enum Kind {
     Date,
     /// Shown as 0xRRGGBB.
     Colour,
+    /// One bit of a byte, by its number.
+    Bit(u8),
 }
 
 impl Kind {
     pub fn len(self) -> usize {
         match self {
-            Self::Byte => 1,
+            Self::Byte | Self::Bit(_) => 1,
             Self::Word => 2,
             Self::Long | Self::Date | Self::Colour => DATE_LEN,
         }
@@ -179,6 +182,7 @@ impl Field {
                 let (date, _) = Date::read(bytes, 0)?;
                 i64::from(date.year) * DATE_YEAR + i64::from(date.day)
             }
+            Kind::Bit(bit) => i64::from(bytes.first()? >> bit & 1),
             // The last byte is how opaque it is.
             Kind::Colour => i64::from(u32::from_le_bytes(bytes.try_into().ok()?) & 0xff_ffff),
         };
@@ -202,6 +206,7 @@ impl Field {
                 }
                 date.over(old.try_into().ok()?).to_vec()
             }
+            Kind::Bit(bit) => vec![old.first()? & !(1 << bit) | u8::from(value == 1) << bit],
             Kind::Colour => {
                 let mut bytes = u32::try_from(value).ok()?.to_le_bytes();
                 bytes[3] = *old.last()?;
@@ -228,7 +233,7 @@ impl Field {
     /// Whether the game changes it a little by itself. Dates and agreed money
     /// only change when something new was agreed, which then stays.
     pub fn drifts(&self) -> bool {
-        !matches!(self.kind, Kind::Date | Kind::Colour) && !matches!(self.base, Base::Contract | Base::Loan)
+        !matches!(self.kind, Kind::Date | Kind::Colour | Kind::Bit(_)) && !matches!(self.base, Base::Contract | Base::Loan)
     }
 
     /// The change that puts this one back over what the game holds now.

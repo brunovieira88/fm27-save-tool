@@ -1,4 +1,4 @@
-//! A club's money, reputation, facilities, attendances, colours and captains,
+//! A club's money, reputation, facilities, stadium, attendances, colours and captains,
 //! read and changed in the running game.
 
 use std::collections::BTreeMap;
@@ -9,12 +9,13 @@ use super::people::{full_name, Step};
 use super::roster::marker_of;
 use super::state;
 use super::{
-    apply_all, current_changes, find_team, is_background_club, read_team_id, read_u64, staff_shift,
+    all_teams, apply_all, current_changes, find_team, is_background_club, read_team_id,
+    read_text, read_u64, staff_shift,
     Client, LiveError, LiveSession, MARKER_LEN,
 };
 use crate::club::{self, ClubChange};
 use crate::condition::StateChange;
-use crate::person::{Base, Field};
+use crate::person::{self, Base, Field};
 use crate::transfer::{self, Team};
 
 /// Where the parts of one club are.
@@ -24,6 +25,7 @@ struct Places {
     crowd: u64,
     finance: u64,
     detailed: bool,
+    stadium: Option<u64>,
 }
 
 impl Places {
@@ -37,6 +39,7 @@ impl Places {
             facilities: part(club::FACILITIES_OFFSET)?,
             crowd: part(club::CROWD_OFFSET)?,
             finance: part(transfer::CLUB_FINANCE_OFFSET)?,
+            stadium: Some(read_u64(client, team.address + club::STADIUM_OFFSET)?).filter(|&at| at != 0),
             detailed: !is_background_club(client, team.club),
         })
     }
@@ -48,6 +51,7 @@ impl Places {
             Base::Crowd => Some(self.crowd),
             Base::Finance => Some(self.finance),
             Base::Budget => self.detailed.then_some(self.finance),
+            Base::Stadium => self.stadium,
             _ => None,
         }
     }
@@ -86,6 +90,9 @@ pub struct ClubView {
     pub limits: BTreeMap<&'static str, (i64, i64)>,
     pub captains: Captains,
     pub players: Vec<Member>,
+    pub stadium: Option<String>,
+    /// Other clubs that play in the same stadium.
+    pub sharing: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -126,6 +133,31 @@ fn read_captains(client: &mut Client, team: u64) -> Result<Captains, LiveError> 
     Ok([read(0)?, read(1)?])
 }
 
+/// The other clubs whose main team plays here.
+fn sharing(
+    client: &mut Client,
+    session: &LiveSession,
+    pid: &str,
+    places: &Places,
+) -> Result<Vec<String>, LiveError> {
+    let Some(stadium) = places.stadium else {
+        return Ok(Vec::new());
+    };
+    let mut clubs = Vec::new();
+    for address in all_teams(client, session, pid, false)? {
+        let Ok(object) = client.read(address, transfer::TEAM_LEN) else {
+            continue;
+        };
+        let here = object[club::STADIUM_OFFSET as usize..].starts_with(&stadium.to_le_bytes());
+        if !here || address == places.team {
+            continue;
+        }
+        let team = Team::read(address, &object).filter(Team::is_main);
+        clubs.extend(team.and_then(|team| read_text(client, team.club + person::CLUB_NAME_OFFSET)));
+    }
+    Ok(clubs)
+}
+
 pub fn club(session: &LiveSession, team: u32, candidates: &[Vec<u8>]) -> Result<ClubView, LiveError> {
     club_with(&mut Client::connect()?, session, team, candidates)
 }
@@ -153,7 +185,9 @@ pub(super) fn club_with(
         .into_iter()
         .map(|(person, _)| Member { address: format!("{person:x}"), name: full_name(client, person) })
         .collect();
-    Ok(ClubView { fields, limits, captains, players })
+    let stadium = places.stadium.and_then(|at| read_text(client, at + club::STADIUM_NAME_OFFSET));
+    let sharing = sharing(client, session, &pid, &places)?;
+    Ok(ClubView { fields, limits, captains, players, stadium, sharing })
 }
 
 fn field_change(
@@ -226,13 +260,20 @@ pub(super) fn edit_with(
         let live = read_field(client, &places, field)?;
         values.insert(field.key, edit.fields.get(field.key).map(|step| step.after).or(live));
     }
-    if !club::in_order(|key| values.get(key).copied().flatten()) {
+    if !club::in_order(|key| edit.fields.contains_key(key), |key| values.get(key).copied().flatten()) {
         return Err(LiveError::BadOrder);
     }
     let mut states = Vec::new();
     for (key, step) in &edit.fields {
         let field = club::field_named(key).ok_or(LiveError::Changed)?;
-        states.push(field_change(client, &places, field, step)?);
+        let change = field_change(client, &places, field, step)?;
+        // Several switches live in the same byte.
+        match states.iter_mut().find(|known: &&mut StateChange| known.address == change.address) {
+            Some(known) => {
+                known.applied = field.bytes(step.after, &known.applied).ok_or(LiveError::Changed)?;
+            }
+            None => states.push(change),
+        }
     }
     if let Some(step) = &edit.captains {
         states.extend(captain_changes(client, &team, step)?);
