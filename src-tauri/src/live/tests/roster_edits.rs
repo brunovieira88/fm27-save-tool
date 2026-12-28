@@ -420,11 +420,13 @@ fn plans_roster_edits_in_the_running_game() {
 }
 
 /// The running game, only read: what the editor writes stays here.
+#[cfg(windows)]
 struct Rehearsal {
     game: fm_live::memory::ProcessMemory,
     written: Mutex<std::collections::BTreeMap<u64, u8>>,
 }
 
+#[cfg(windows)]
 impl Memory for Rehearsal {
     fn pause(&self) -> Option<Box<dyn Any>> {
         Some(Box::new(()))
@@ -472,6 +474,7 @@ fn everyones_statuses(client: &mut Client, marker: &[u8]) -> HashMap<u64, Vec<En
     all
 }
 
+#[cfg(windows)]
 fn summary(view: &RosterView) -> Vec<(u32, Option<u8>, Vec<u8>)> {
     let row = |p: &crate::live::roster::RosterPlayer| {
         let mut registered = p.registered.clone();
@@ -484,6 +487,7 @@ fn summary(view: &RosterView) -> Vec<(u32, Option<u8>, Vec<u8>)> {
 }
 
 /// Trades numbers and turns every registration of `count` players around.
+#[cfg(windows)]
 #[test]
 #[ignore = "needs FM27 open and a save in FM27_SAVE"]
 fn rehearses_roster_edits_on_the_running_game() {
