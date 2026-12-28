@@ -1634,6 +1634,7 @@ function showLive() {
   el("live").disabled = liveConnected;
   el("squad").hidden = !liveConnected || !squadsSupported;
   el("staff").hidden = el("squad").hidden;
+  el("club").hidden = el("squad").hidden;
   if (currentPlayer && !editing) showPlayer(currentPlayer);
 }
 
@@ -2075,6 +2076,8 @@ async function start() {
   el("squad").addEventListener("click", openSquad);
   el("staff").textContent = words.staff;
   el("staff").addEventListener("click", openStaff);
+  el("club").textContent = clubWords.open;
+  el("club").addEventListener("click", openClub);
   el("undo-all").addEventListener("click", () => restore(null).catch(fail));
   showLive();
   checkLive().catch(() => {});

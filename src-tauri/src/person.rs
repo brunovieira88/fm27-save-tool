@@ -41,6 +41,13 @@ pub enum Base {
     Staff,
     Contract,
     Loan,
+    // The parts of a club, which people do not have.
+    Team,
+    Facilities,
+    Crowd,
+    Finance,
+    /// Only the clubs whose finances the game follows closely.
+    Budget,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +57,8 @@ pub enum Kind {
     Long,
     /// Shown as the year times 1000 plus the day of the year.
     Date,
+    /// Shown as 0xRRGGBB.
+    Colour,
 }
 
 impl Kind {
@@ -57,7 +66,7 @@ impl Kind {
         match self {
             Self::Byte => 1,
             Self::Word => 2,
-            Self::Long | Self::Date => DATE_LEN,
+            Self::Long | Self::Date | Self::Colour => DATE_LEN,
         }
     }
 }
@@ -72,7 +81,7 @@ pub struct Field {
     pub max: i64,
 }
 
-const fn field(key: &'static str, base: Base, offset: i64, kind: Kind, min: i64, max: i64) -> Field {
+pub const fn field(key: &'static str, base: Base, offset: i64, kind: Kind, min: i64, max: i64) -> Field {
     Field { key, base, offset, kind, min, max }
 }
 
@@ -170,6 +179,8 @@ impl Field {
                 let (date, _) = Date::read(bytes, 0)?;
                 i64::from(date.year) * DATE_YEAR + i64::from(date.day)
             }
+            // The last byte is how opaque it is.
+            Kind::Colour => i64::from(u32::from_le_bytes(bytes.try_into().ok()?) & 0xff_ffff),
         };
         (self.min..=self.max).contains(&value).then_some(value)
     }
@@ -191,6 +202,11 @@ impl Field {
                 }
                 date.over(old.try_into().ok()?).to_vec()
             }
+            Kind::Colour => {
+                let mut bytes = u32::try_from(value).ok()?.to_le_bytes();
+                bytes[3] = *old.last()?;
+                bytes.to_vec()
+            }
         })
     }
 }
@@ -209,10 +225,17 @@ impl Field {
         (original + live - applied).clamp(self.min, self.max)
     }
 
-    /// Whether the game changes it a little by itself. Dates and money only
-    /// change when something new was agreed, which then stays.
+    /// Whether the game changes it a little by itself. Dates and agreed money
+    /// only change when something new was agreed, which then stays.
     pub fn drifts(&self) -> bool {
-        self.kind != Kind::Date && !matches!(self.base, Base::Contract | Base::Loan)
+        !matches!(self.kind, Kind::Date | Kind::Colour) && !matches!(self.base, Base::Contract | Base::Loan)
+    }
+
+    /// The change that puts this one back over what the game holds now.
+    pub fn drifted_back(&self, change: &StateChange, live: &[u8]) -> Option<StateChange> {
+        let value = self.undone(self.read(&change.original)?, self.read(&change.applied)?, self.read(live)?);
+        let applied = self.bytes(value, live)?;
+        Some(StateChange { address: change.address, original: live.to_vec(), applied, needs: Vec::new() })
     }
 }
 

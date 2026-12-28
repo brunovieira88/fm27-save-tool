@@ -1,3 +1,4 @@
+pub mod club;
 pub mod freeze;
 pub mod people;
 pub mod roster;
@@ -13,6 +14,7 @@ use fm_live::protocol::{self, PROTOCOL_VERSION};
 use fm_save::{ATTRIBUTE_COUNT, POSITION_COUNT};
 use serde::{Deserialize, Serialize};
 
+use crate::club::ClubChange;
 use crate::contract::{self, Layout, Values};
 use crate::person::PersonChange;
 use crate::transfer::{self, Need, Placement, Squads, Team};
@@ -65,6 +67,7 @@ pub enum LiveError {
     BadFee,
     NumberTaken,
     AlreadyRelated,
+    BadOrder,
 }
 
 impl LiveError {
@@ -89,6 +92,7 @@ impl LiveError {
             Self::BadFee => "live_bad_fee",
             Self::NumberTaken => "live_number_taken",
             Self::AlreadyRelated => "live_already_related",
+            Self::BadOrder => "live_bad_order",
         }
     }
 }
@@ -478,6 +482,26 @@ impl LiveSession {
         staff
     }
 
+    fn record_club(&self, pid: &str, marker: &[u8], change: ClubChange) -> Result<(), LiveError> {
+        self.add_to_log(pid, marker, |log| log.record_club(change))
+    }
+
+    /// Changed clubs of the career that is open. The others are dropped.
+    fn current_clubs(&self, client: &mut Client, pid: &str) -> Vec<ClubChange> {
+        let mut clubs = match self.undo.lock() {
+            Ok(log) if log.pid == pid => log.clubs.clone(),
+            _ => return Vec::new(),
+        };
+        clubs.retain(|change| {
+            let current = club::is_current(client, change);
+            if !current {
+                self.forget(change.team);
+            }
+            current
+        });
+        clubs
+    }
+
     /// The log of this game, which is empty after the game was restarted.
     fn pending(&self, pid: &str) -> (Vec<u8>, Vec<Change>) {
         match self.undo.lock() {
@@ -730,6 +754,7 @@ fn current_changes(client: &mut Client, session: &LiveSession, pid: &str) -> (Ve
     });
     session.current_staff(client, pid);
     session.current_swaps(client, pid);
+    session.current_clubs(client, pid);
     (marker, changes)
 }
 
@@ -1714,7 +1739,7 @@ pub struct LiveChange {
     name: String,
     address: String,
     uid: Option<u32>,
-    /// Not a player, or two staff members who traded clubs.
+    /// Not a player: staff, or a club.
     staff: bool,
 }
 
@@ -1749,6 +1774,13 @@ fn changes_with(client: &mut Client, session: &LiveSession) -> Vec<LiveChange> {
             staff: true,
         })
     });
+    let clubs = session.current_clubs(client, &pid).into_iter().map(|change| LiveChange {
+        key: format!("club|{}", change.id),
+        name: change.name,
+        address: format!("{:x}", change.team),
+        uid: None,
+        staff: true,
+    });
     changes
         .into_iter()
         .map(|change| LiveChange {
@@ -1760,6 +1792,7 @@ fn changes_with(client: &mut Client, session: &LiveSession) -> Vec<LiveChange> {
         })
         .chain(staff)
         .chain(swaps)
+        .chain(clubs)
         .collect()
 }
 
@@ -1887,11 +1920,19 @@ fn restore_changes(
             Err(_) => result.failed += 1,
         }
     }
+    let clubs = session.current_clubs(client, &pid);
+    for change in clubs.iter().filter(|change| only.is_none_or(|only| only == change.team)) {
+        match club::restore(client, change) {
+            Ok(()) => session.forget(change.team),
+            Err(_) => result.failed += 1,
+        }
+    }
     Ok((result, states))
 }
 
 #[cfg(test)]
 mod tests {
+    mod club_edits;
     mod freezes;
     mod people_edits;
     mod roster_edits;

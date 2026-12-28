@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod club;
 mod condition;
 mod contract;
 mod live;
@@ -21,6 +22,7 @@ use fm_save::{
     GameDate, Gender, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
     STAT_WAGE,
 };
+use live::club::{ClubEdit, ClubView};
 use live::freeze::{self, FreezeEdit, FrozenPlayer};
 use live::people::{PersonEdit, PersonRef, PersonView, StaffMember};
 use live::roster::{RosterEdit, RosterGroup, RosterPlayer};
@@ -818,6 +820,40 @@ async fn live_staff_swap(
     .map_err(|_| internal_error())?
 }
 
+#[tauri::command]
+async fn live_club(
+    team: u32,
+    store: State<'_, PlayerStore>,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<ClubView, ApiError> {
+    let candidates = learning_blocks(&store);
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        live::club::club(&session, team, &candidates).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_club_apply(
+    edit: ClubEdit,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<(), ApiError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        live::club::edit(&session, &edit).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
 /// How often frozen attributes are checked.
 const FREEZE_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -999,6 +1035,8 @@ fn main() {
             live_person_apply,
             live_staff,
             live_staff_swap,
+            live_club,
+            live_club_apply,
             live_frozen,
             live_freeze,
             live_freeze_resume,
