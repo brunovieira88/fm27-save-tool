@@ -4,6 +4,7 @@ mod condition;
 mod contract;
 mod live;
 mod nations;
+mod person;
 mod squad;
 mod transfer;
 mod undo;
@@ -21,7 +22,9 @@ use fm_save::{
     STAT_WAGE,
 };
 use live::freeze::{self, FreezeEdit, FrozenPlayer};
+use live::people::{PersonEdit, PersonRef, PersonView, StaffMember};
 use live::roster::{RosterEdit, RosterGroup, RosterPlayer};
+use live::swap::SwapRequest;
 use live::{LiveChange, LiveEdit, LiveError, LivePlayer, LiveSession, RestoreResult, TransferRequest, TransferResult};
 use nations::nation_name;
 use serde::{Deserialize, Serialize};
@@ -747,6 +750,74 @@ async fn live_squad_apply(
     .map_err(|_| internal_error())?
 }
 
+#[tauri::command]
+async fn live_person(
+    person: PersonRef,
+    store: State<'_, PlayerStore>,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<PersonView, ApiError> {
+    let candidates = learning_blocks(&store);
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        live::people::person(&session, &person, &candidates).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_person_apply(
+    edit: PersonEdit,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<(), ApiError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        live::people::edit(&session, &edit).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_staff(
+    team: u32,
+    store: State<'_, PlayerStore>,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<Vec<StaffMember>, ApiError> {
+    let candidates = learning_blocks(&store);
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        live::people::staff(&session, team, &candidates).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+async fn live_staff_swap(
+    request: SwapRequest,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<(), ApiError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        live::swap::swap(&session, &request).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
 /// How often frozen attributes are checked.
 const FREEZE_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -924,6 +995,10 @@ fn main() {
             live_transfer,
             live_squad,
             live_squad_apply,
+            live_person,
+            live_person_apply,
+            live_staff,
+            live_staff_swap,
             live_frozen,
             live_freeze,
             live_freeze_resume,

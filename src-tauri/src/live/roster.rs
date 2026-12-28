@@ -134,21 +134,24 @@ pub struct RegistrationEdit {
 
 /// What to change, decided before the game stops.
 #[derive(Debug, Default)]
-struct Plan {
+pub(super) struct Plan {
     /// The team whose cached totals depend on the change.
     domestic: Option<u64>,
     /// Addresses of the numbers, with the byte before and after.
     numbers: Vec<(u64, u8, u8)>,
     registrations: Vec<(u64, RegistrationChange)>,
-    states: Vec<StateChange>,
+    pub states: Vec<StateChange>,
+    /// Where a person's list of statuses is named, and an entry of it before
+    /// and after.
+    pub relations: Vec<(u64, Option<Entry>, Option<Entry>)>,
 }
 
-fn club_teams(client: &mut Client, club: u64) -> Result<Vec<u64>, LiveError> {
+pub(super) fn club_teams(client: &mut Client, club: u64) -> Result<Vec<u64>, LiveError> {
     read_pointers(client, club + transfer::CLUB_TEAMS_OFFSET, transfer::MAX_CLUB_TEAMS)
 }
 
 /// The pointers in a list, given where its begin and end are.
-fn read_pointers(client: &mut Client, list: u64, max: u64) -> Result<Vec<u64>, LiveError> {
+pub(super) fn read_pointers(client: &mut Client, list: u64, max: u64) -> Result<Vec<u64>, LiveError> {
     let begin = read_u64(client, list)?;
     let end = read_u64(client, list + MARKER_LEN as u64)?;
     let count = end.checked_sub(begin).ok_or(LiveError::Changed)? / MARKER_LEN as u64;
@@ -186,9 +189,13 @@ fn home_team(client: &mut Client, player: u64) -> Result<u64, LiveError> {
     read_u64(client, contract + contract::CLUB_OFFSET as u64)
 }
 
-fn status_header(client: &mut Client, player: u64) -> Result<StatusList, LiveError> {
-    let shift = staff_shift(client, player);
-    let address = read_u64(client, player + squad::PLAYER_STATUSES_OFFSET + shift)?;
+/// Where a player's list of statuses is named.
+fn statuses_of(client: &mut Client, player: u64) -> u64 {
+    player + squad::PLAYER_STATUSES_OFFSET + staff_shift(client, player)
+}
+
+fn status_header(client: &mut Client, holder: u64) -> Result<StatusList, LiveError> {
+    let address = read_u64(client, holder)?;
     if address == 0 {
         return Err(LiveError::NoRoom);
     }
@@ -196,8 +203,8 @@ fn status_header(client: &mut Client, player: u64) -> Result<StatusList, LiveErr
     StatusList::read(address, &header).ok_or(LiveError::Changed)
 }
 
-fn read_statuses(client: &mut Client, player: u64) -> Result<StatusList, LiveError> {
-    let mut list = status_header(client, player)?;
+pub(super) fn read_statuses(client: &mut Client, holder: u64) -> Result<StatusList, LiveError> {
+    let mut list = status_header(client, holder)?;
     if list.room() > 0 {
         list.buffer = client.read(list.begin, list.room() * squad::ENTRY_LEN)?;
     }
@@ -246,7 +253,8 @@ fn read_member(
         Some(address) => squad::read_number(client.read(address, 1)?[0]),
         None => None,
     };
-    let entries = match read_statuses(client, player) {
+    let statuses = statuses_of(client, player);
+    let entries = match read_statuses(client, statuses) {
         Ok(statuses) => statuses.entries().ok_or(LiveError::Changed)?,
         Err(LiveError::NoRoom) => Vec::new(),
         Err(error) => return Err(error),
@@ -345,7 +353,7 @@ fn name_of(client: &mut Client, player: u64) -> Option<String> {
 }
 
 /// The marker of this run, learned from the save's players the first time.
-fn marker_of(
+pub(super) fn marker_of(
     client: &mut Client,
     session: &LiveSession,
     pid: &str,
@@ -413,24 +421,30 @@ fn plan_writes(
         writes.push(Write::new(address, &[from], &[to]));
     }
     writes.extend(state::writes(client, &plan.states)?);
-    let mut players: Vec<u64> = Vec::new();
-    for player in plan.registrations.iter().map(|(player, _)| player).chain(donors) {
-        if !players.contains(player) {
-            players.push(*player);
+    let registered: Vec<u64> =
+        plan.registrations.iter().map(|(player, _)| statuses_of(client, *player)).collect();
+    let mut holders: Vec<u64> = Vec::new();
+    for holder in registered.iter().chain(plan.relations.iter().map(|(holder, _, _)| holder)).chain(donors) {
+        if !holders.contains(holder) {
+            holders.push(*holder);
         }
     }
-    let lists = players
+    let lists = holders
         .iter()
-        .map(|&player| read_statuses(client, player))
+        .map(|&holder| read_statuses(client, holder))
         .collect::<Result<Vec<_>, _>>()?;
     let owners: HashMap<u64, u64> =
-        players.iter().copied().zip(lists.iter().map(|list| list.address)).collect();
+        holders.iter().copied().zip(lists.iter().map(|list| list.address)).collect();
     let mut lists = Lists::new(lists).ok_or(LiveError::Changed)?;
-    for (player, change) in &plan.registrations {
-        let list = *owners.get(player).ok_or(LiveError::Changed)?;
+    for (holder, (_, change)) in registered.iter().zip(&plan.registrations) {
+        let list = *owners.get(holder).ok_or(LiveError::Changed)?;
         lists
             .replace(list, change.team, change.group, &change.original, &change.applied)
             .ok_or(LiveError::Changed)?;
+    }
+    for (holder, original, applied) in &plan.relations {
+        let list = *owners.get(holder).ok_or(LiveError::Changed)?;
+        lists.change(list, original.as_ref(), applied.as_ref()).ok_or(LiveError::Changed)?;
     }
     let needs = lists.make_room();
     if !needs.is_empty() {
@@ -477,7 +491,10 @@ fn find_donors(
     club: &[u64],
     plan: &Plan,
 ) -> Result<Vec<u64>, LiveError> {
-    let mut exclude: HashSet<u64> = plan.registrations.iter().map(|(player, _)| *player).collect();
+    let mut exclude: HashSet<u64> = plan.relations.iter().map(|(holder, _, _)| *holder).collect();
+    for (player, _) in &plan.registrations {
+        exclude.insert(statuses_of(client, *player));
+    }
     let mut donors = Vec::new();
     for _ in 0..DONOR_ROUNDS {
         let Err(mut needs) = plan_writes(client, plan, &donors)? else {
@@ -513,7 +530,7 @@ fn find_donors(
     Err(LiveError::NoRoom)
 }
 
-/// Takes the player as a donor when that meets one of the needs.
+/// Takes the player's list as a donor when that meets one of the needs.
 fn take_donor(
     client: &mut Client,
     marker: &[u8],
@@ -522,26 +539,30 @@ fn take_donor(
     exclude: &mut HashSet<u64>,
     donors: &mut Vec<u64>,
 ) {
-    if needs.is_empty() || exclude.contains(&player) || !has_marker(client, player, marker) {
+    if needs.is_empty() || !has_marker(client, player, marker) {
         return;
     }
-    let Ok(header) = status_header(client, player) else {
+    let holder = statuses_of(client, player);
+    if exclude.contains(&holder) {
+        return;
+    }
+    let Ok(header) = status_header(client, holder) else {
         return;
     };
     let met = needs.iter().position(|&need| squad::can_trade(&header, need));
     let Some(met) = met else {
         return;
     };
-    if read_statuses(client, player).is_ok_and(|list| list.entries().is_some()) {
+    if read_statuses(client, holder).is_ok_and(|list| list.entries().is_some()) {
         needs.swap_remove(met);
-        exclude.insert(player);
-        donors.push(player);
+        exclude.insert(holder);
+        donors.push(holder);
     }
 }
 
 /// Finds the room first, while the game runs, and then stops it, reads
 /// everything again and makes every write or none.
-fn carry_out(
+pub(super) fn carry_out(
     client: &mut Client,
     session: &LiveSession,
     pid: &str,
@@ -643,6 +664,7 @@ fn change_for(
         contract: None,
         transfer: None,
         squad,
+        person: Default::default(),
     })
 }
 

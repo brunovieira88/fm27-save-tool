@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "fm27-save-tool"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "dirs 6.0.0",
  "fm_live",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "fm_live"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "libc",
  "mach2",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "fm_save"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "sha2",
  "tempfile",

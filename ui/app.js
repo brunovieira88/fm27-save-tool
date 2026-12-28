@@ -80,7 +80,7 @@ const TEXT = {
     restoreAll: (count) => `Repor todos (${count})`,
     restoring: "A repor…",
     restored: "Valores originais repostos. Avança um dia para os veres e grava outra vez.",
-    restoreFailed: (count) => (count === 1 ? "Um jogador não foi reposto, porque os valores mudaram no jogo." : `${count} jogadores não foram repostos, porque os valores mudaram no jogo.`),
+    restoreFailed: (count) => (count === 1 ? "Uma pessoa não foi reposta, porque os valores mudaram no jogo." : `${count} pessoas não foram repostas, porque os valores mudaram no jogo.`),
     cancel: "Cancelar",
     locating: "A procurar o jogador no jogo…",
     recommended: (value) => `Recomendada: ${value}`,
@@ -197,6 +197,7 @@ const TEXT = {
       live_other_gender: "Esse clube não é do mesmo género do jogador. Nada foi alterado.",
       live_same_club: "O jogador já está nesse clube.",
       live_club_not_found: "Clube não encontrado no jogo. Confirma se a carreira aberta é a deste save.",
+      live_already_related: "Essa pessoa ou esse clube já está nas relações. Nada foi alterado.",
       live_number_taken: "Esse número já é de outro jogador do clube. Nada foi alterado.",
       live_no_room: "O jogo ainda não tem espaço livre para esta alteração, o que é normal logo depois de carregar uma carreira. Carrega em Continuar no jogo, deixa avançar um pouco e tenta outra vez. Nada foi alterado.",
       live_cannot_pause: "Não foi possível parar o jogo para fazer a alteração. Nada foi alterado.",
@@ -289,7 +290,7 @@ const TEXT = {
     restoreAll: (count) => `Restore all (${count})`,
     restoring: "Restoring…",
     restored: "Original values restored. Advance one day to see them, then save again.",
-    restoreFailed: (count) => (count === 1 ? "One player was not restored, because the values changed in the game." : `${count} players were not restored, because the values changed in the game.`),
+    restoreFailed: (count) => (count === 1 ? "One person was not restored, because the values changed in the game." : `${count} people were not restored, because the values changed in the game.`),
     cancel: "Cancel",
     locating: "Finding the player in the game…",
     recommended: (value) => `Recommended: ${value}`,
@@ -406,6 +407,7 @@ const TEXT = {
       live_other_gender: "That club is not of the player's gender. Nothing was changed.",
       live_same_club: "The player is already at that club.",
       live_club_not_found: "Club not found in the game. Check that the open career is the one in this save.",
+      live_already_related: "That person or club is already in the relationships. Nothing was changed.",
       live_number_taken: "Another player at the club has that number. Nothing was changed.",
       live_no_room: "The game has no free room for this change yet, which is normal right after loading a career. Press Continue in the game, let it move on a little and try again. Nothing was changed.",
       live_cannot_pause: "The game could not be stopped for the change. Nothing was changed.",
@@ -615,14 +617,20 @@ function titleButton(label, onClick) {
   return button;
 }
 
+// A changed height or birth date gives the player another key in later saves.
+function changeOf(player) {
+  return changes.get(playerKey(player)) ?? [...changes.values()].find((change) => !change.staff && player.uid !== null && change.uid === player.uid);
+}
+
 function playerTitle(player) {
   const title = make("div", undefined, "title");
   title.append(make("h1", player.name));
   if (liveConnected) {
     const actions = make("div", undefined, "title-actions");
-    const change = changes.get(playerKey(player));
+    const change = changeOf(player);
     if (change) actions.append(titleButton(text.restoreOne, () => restore(change.address).catch(fail)));
     actions.append(titleButton(text.transfer, () => openTransfer(player)));
+    if (squadsSupported && player.uid !== null) actions.append(titleButton(words.open, () => openPerson(player).catch(fail)));
     actions.append(titleButton(text.edit, () => openEditor(player).catch(fail)));
     title.append(actions);
   }
@@ -942,6 +950,10 @@ async function updateRecommended() {
 }
 
 function editChanged() {
+  if (editing?.changed) {
+    editing.changed();
+    return;
+  }
   el("apply").disabled = !editIsValid();
   cancelAnimationFrame(recommendFrame);
   recommendFrame = requestAnimationFrame(() => updateRecommended().catch(fail));
@@ -1511,13 +1523,19 @@ async function loadSquad(club, area) {
   showSquadState(form);
 }
 
-function openSquad() {
+/** A screen for one club at a time, which the user finds by name. */
+/** The name of a club, which says when it is a women's team. */
+function clubLabel(club) {
+  return club.female ? `${club.name} (${text.genders.female.toLowerCase()})` : club.name;
+}
+
+function clubScreen({ title, hint, first, reopen, load }) {
   // Keeps a new search from replacing the screen, like an open editor does.
-  editing = { squad: true };
+  editing = { reopen };
   document.querySelector(".row[aria-current]")?.removeAttribute("aria-current");
   notify(null);
   const list = make("datalist");
-  list.id = "squad-clubs";
+  list.id = "screen-clubs";
   const input = make("input", undefined, "transfer-club");
   input.type = "search";
   input.autocomplete = "off";
@@ -1528,24 +1546,42 @@ function openSquad() {
   const area = make("div");
   let shown = null;
   const choose = () => {
-    list.replaceChildren(...clubSuggestions(destinations.map((club) => club.name), input.value).map((name) => new Option("", name)));
+    const names = clubSuggestions(destinations.map((club) => club.name), input.value);
+    list.replaceChildren(
+      ...names.map((name) => {
+        const named = destinations.filter((club) => club.name === name);
+        return new Option(named.every((club) => club.female) ? clubLabel(named[0]) : "", name);
+      }),
+    );
     const typed = plainText(input.value.trim());
     const matches = destinations.filter((club) => plainText(club.name) === typed);
     const club = matches.find((match) => match.female === (gender === "female")) ?? matches[0];
     if (!club || club === shown) return;
     shown = club;
-    squadClub = club.name;
-    loadSquad(club, area).catch((error) => {
+    load(club, area).catch((error) => {
       shown = null;
       fail(error);
     });
   };
   input.addEventListener("input", choose);
-  el("detail").replaceChildren(make("h1", text.squad), make("p", text.squadHint, "meta"), input, list, area);
+  el("detail").replaceChildren(make("h1", title), make("p", hint, "meta"), input, list, area);
   el("detail").scrollTop = 0;
-  input.value = squadClub ?? currentPlayer?.club ?? "";
+  input.value = first ?? "";
   choose();
   if (!shown) input.focus();
+}
+
+function openSquad() {
+  clubScreen({
+    title: text.squad,
+    hint: text.squadHint,
+    first: squadClub ?? currentPlayer?.club,
+    reopen: openSquad,
+    load: (club, area) => {
+      squadClub = club.name;
+      return loadSquad(club, area);
+    },
+  });
 }
 
 function showChanges() {
@@ -1583,9 +1619,9 @@ async function restore(address) {
   try {
     const result = await invoke("live_restore", { address });
     await refreshChanges();
-    const inSquad = editing?.squad;
+    const reopen = editing?.reopen;
     showRestored(result.restored);
-    if (inSquad) openSquad();
+    reopen?.();
     notify(result.failed ? text.restoreFailed(result.failed) : text.restored);
   } finally {
     el("undo-all").disabled = false;
@@ -1597,6 +1633,7 @@ function showLive() {
   el("live").textContent = liveConnected ? text.liveOn : text.liveStart;
   el("live").disabled = liveConnected;
   el("squad").hidden = !liveConnected || !squadsSupported;
+  el("staff").hidden = el("squad").hidden;
   if (currentPlayer && !editing) showPlayer(currentPlayer);
 }
 
@@ -2036,6 +2073,8 @@ async function start() {
   el("live").addEventListener("click", () => startLive().catch(fail));
   el("squad").textContent = text.squad;
   el("squad").addEventListener("click", openSquad);
+  el("staff").textContent = words.staff;
+  el("staff").addEventListener("click", openStaff);
   el("undo-all").addEventListener("click", () => restore(null).catch(fail));
   showLive();
   checkLive().catch(() => {});
@@ -2049,4 +2088,5 @@ async function start() {
   await refreshSaves();
 }
 
-start().catch(fail);
+// The other script has to be there first.
+document.addEventListener("DOMContentLoaded", () => start().catch(fail));
