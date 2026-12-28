@@ -117,7 +117,7 @@ Offsets contados das posições. Em quem também é da equipa técnica, os ponte
 - Sem espaço na lista, a app troca o buffer com o de outro jogador, como faz com os plantéis.
 - Logo depois de carregar uma carreira nenhuma das 150 011 listas tem espaço livre, e não há com quem trocar. Duas horas de jogo chegaram para inscrever um jogador.
 - O ecrã de inscrições do jogo guarda a lista depois de aberto. Depois de carregar a carreira mostra os valores certos.
-- Confirmado no jogo: números e inscrições mantêm-se depois de gravar e reabrir.
+- Confirmado no jogo: números e inscrições mantêm-se depois de gravar e reabrir. Dois titulares com números trocados jogaram uma partida em resultado instantâneo e ficaram com eles.
 - **Grupos:** 0 UEFA, 2 CONMEBOL, 3, 9 e 10 Ásia, 8 competições nacionais, 18 África, 23 CONCACAF, 27 Mundial de Clubes, 44 Taça Intercontinental, 43 e 45 a 50 competições femininas. Os 11, 15, 19, 21, 51 e 255 ficam de fora: são marcas internas, seleções ou não estão confirmados.
 - **Limite nacional:** `TEAM+80` divisão, `+0xb0` `ACTUAL_COMP`, `[[+0x370]+0x1e0]+0x60` lista de regras, índice no byte `+0x31`. Na regra, grupo no byte `+0x125` e limite no byte `+240`, `99` sem limite.
 - No grupo 8, quando o byte `TEAM+0x28` é 0, o jogo limpa a data dos totais da equipa (`TEAM_DIVISION_SQUAD_SELECTION_TOTAL…`, `+0x1c`), na lista em `CLUB+0xb0`. A app faz o mesmo.
