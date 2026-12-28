@@ -30,6 +30,7 @@ const UNNAMED_MOVES: u64 = 1 << 48 | 1 << 49 | 1 << 53;
 const MAX_REPUTATION: i64 = 10_000;
 const MAX_MONEY: i64 = 1_000_000_000;
 const DATE_YEAR: i64 = 1000;
+const SCORE_SCALE: f64 = 100.0;
 
 /// What an offset is counted from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,12 @@ pub enum Base {
     /// Only the clubs whose finances the game follows closely.
     Budget,
     Stadium,
+    // The parts of a national team.
+    Nation,
+    National,
+    Competition,
+    /// A record, by its number.
+    Record(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,14 +69,18 @@ pub enum Kind {
     Colour,
     /// One bit of a byte, by its number.
     Bit(u8),
+    /// A place in a table, which the game counts from 0.
+    Place,
+    /// A match rating, shown times 100.
+    Score,
 }
 
 impl Kind {
     pub fn len(self) -> usize {
         match self {
-            Self::Byte | Self::Bit(_) => 1,
+            Self::Byte | Self::Bit(_) | Self::Place => 1,
             Self::Word => 2,
-            Self::Long | Self::Date | Self::Colour => DATE_LEN,
+            Self::Long | Self::Date | Self::Colour | Self::Score => DATE_LEN,
         }
     }
 }
@@ -183,6 +194,14 @@ impl Field {
                 i64::from(date.year) * DATE_YEAR + i64::from(date.day)
             }
             Kind::Bit(bit) => i64::from(bytes.first()? >> bit & 1),
+            Kind::Place => i64::from(*bytes.first()?) + 1,
+            Kind::Score => {
+                let score = f32::from_le_bytes(bytes.try_into().ok()?);
+                if !score.is_finite() {
+                    return None;
+                }
+                (f64::from(score) * SCORE_SCALE).round() as i64
+            }
             // The last byte is how opaque it is.
             Kind::Colour => i64::from(u32::from_le_bytes(bytes.try_into().ok()?) & 0xff_ffff),
         };
@@ -207,6 +226,8 @@ impl Field {
                 date.over(old.try_into().ok()?).to_vec()
             }
             Kind::Bit(bit) => vec![old.first()? & !(1 << bit) | u8::from(value == 1) << bit],
+            Kind::Place => vec![u8::try_from(value - 1).ok()?],
+            Kind::Score => ((value as f64 / SCORE_SCALE) as f32).to_le_bytes().to_vec(),
             Kind::Colour => {
                 let mut bytes = u32::try_from(value).ok()?.to_le_bytes();
                 bytes[3] = *old.last()?;
@@ -231,9 +252,10 @@ impl Field {
     }
 
     /// Whether the game changes it a little by itself. Dates and agreed money
-    /// only change when something new was agreed, which then stays.
+    /// only change when something new was agreed, and records when someone beats
+    /// them, which then stays.
     pub fn drifts(&self) -> bool {
-        !matches!(self.kind, Kind::Date | Kind::Colour | Kind::Bit(_)) && !matches!(self.base, Base::Contract | Base::Loan)
+        !matches!(self.kind, Kind::Date | Kind::Colour | Kind::Bit(_)) && !matches!(self.base, Base::Contract | Base::Loan | Base::Record(_))
     }
 
     /// The change that puts this one back over what the game holds now.

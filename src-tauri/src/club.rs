@@ -1,11 +1,12 @@
-//! What the editor changes about a club in the running game: where each value
-//! is and what it may be. Every place was checked against the game's own
+//! What the editor changes about a club, a national team or a competition in
+//! the running game: where each value is and what it may be. Every place was checked against the game's own
 //! editing code and screens.
 
 use serde::{Deserialize, Serialize};
 
 use crate::condition::StateChange;
 use crate::person::{field, Base, Field, Kind};
+use crate::records;
 
 /// Counted from the club: the parts that hold its values.
 pub const CROWD_OFFSET: u64 = 0xb0;
@@ -39,7 +40,7 @@ const fn switch(key: &'static str, bit: u8) -> Field {
     field(key, Base::Stadium, 0xba, Kind::Bit(bit), 0, 1)
 }
 
-pub const FIELDS: &[Field] = &[
+const CLUB_FIELDS: &[Field] = &[
     field("reputation", Base::Team, 0xa8, Kind::Word, 1, MAX_REPUTATION),
     rating("clubMorale", Base::Facilities, 0x121, 0),
     field("foreground", Base::Crowd, 0xa0, Kind::Colour, 0, MAX_COLOUR),
@@ -81,6 +82,103 @@ pub const FIELDS: &[Field] = &[
     switch("retractableRoof", 6),
 ];
 
+const fn country(key: &'static str, offset: i64, min: i64, max: i64) -> Field {
+    field(key, Base::Nation, offset, Kind::Byte, min, max)
+}
+
+const fn national(key: &'static str, offset: i64, max: i64) -> Field {
+    field(key, Base::National, offset, Kind::Byte, 0, max)
+}
+
+const NATION_FIELDS: &[Field] = &[
+    field("reputation", Base::Team, 0xa8, Kind::Word, 1, MAX_REPUTATION),
+    field("foreground", Base::Crowd, 0xa0, Kind::Colour, 0, MAX_COLOUR),
+    field("background", Base::Crowd, 0xa8, Kind::Colour, 0, MAX_COLOUR),
+    field(CROWD[0], Base::Crowd, 0x6c, Kind::Long, 0, MAX_CROWD),
+    field(CROWD[1], Base::Crowd, 0x68, Kind::Long, 0, MAX_CROWD),
+    field(CROWD[2], Base::Crowd, 0x70, Kind::Long, 0, MAX_CROWD),
+    country("economy", 0x1f0, 1, 20),
+    country("development", 0x1ec, 0, 3),
+    country("nationalityYears", 0x1ed, 0, 100),
+    country("nationalityGain", 0x1eb, 1, 2),
+    field("youthRating", Base::National, 0x86c, Kind::Word, 0, 200),
+    field("affiliation", Base::National, 0x864, Kind::Word, 1850, 2100),
+    national("fifaMember", 0x87f, 1),
+    national("gameImportance", 0x87d, 4),
+    national("financialPower", 0x883, 20),
+    national("patience", 0x885, 20),
+    national("foreignManager", 0x886, 20),
+    national("attackingStyle", 0x889, 20),
+    national("depth", 0x88a, 20),
+    national("directness", 0x88b, 20),
+    national("flamboyancy", 0x88c, 20),
+    national("flexibility", 0x88d, 20),
+    national("freeRoles", 0x88e, 20),
+    national("marking", 0x88f, 20),
+    national("offside", 0x890, 20),
+    national("pressing", 0x891, 20),
+    national("sittingBack", 0x892, 20),
+    national("tempo", 0x893, 20),
+    national("playmaker", 0x894, 20),
+    national("width", 0x895, 20),
+];
+
+const COMPETITION_FIELDS: &[Field] = &[
+    field("reputation", Base::Competition, 0x188, Kind::Word, 0, 200),
+    field("foreground", Base::Competition, 0x130, Kind::Colour, 0, MAX_COLOUR),
+    field("background", Base::Competition, 0x134, Kind::Colour, 0, MAX_COLOUR),
+    field("squadNumbers", Base::Competition, 0x1a9, Kind::Bit(0), 0, 1),
+    field("extraOfficials", Base::Competition, 0xfb, Kind::Byte, 0, 1),
+    field("seatedOnly", Base::Competition, 0xfc, Kind::Byte, 0, 1),
+    field("minPitchLength", Base::Competition, 0x164, Kind::Word, 450, 1200),
+    field("minPitchWidth", Base::Competition, 0x166, Kind::Word, 450, 1200),
+];
+
+/// What the club screen edits.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Subject {
+    #[default]
+    Club,
+    Nation,
+    Competition,
+}
+
+impl Subject {
+    pub fn fields(self) -> impl Iterator<Item = &'static Field> {
+        let own = match self {
+            Self::Club => CLUB_FIELDS,
+            Self::Nation => NATION_FIELDS,
+            Self::Competition => COMPETITION_FIELDS,
+        };
+        own.iter().chain(records::FIELDS)
+    }
+
+    pub fn field_named(self, key: &str) -> Option<&'static Field> {
+        self.fields().find(|field| field.key == key)
+    }
+
+    /// How its changes are named in the list.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Club => "club",
+            Self::Nation => "nation",
+            Self::Competition => "competition",
+        }
+    }
+}
+
+/// Counted from a club: its nation.
+pub const NATION_OFFSET: u64 = 0xd8;
+/// In a nation: its men's and its women's teams.
+pub const NATION_SIDES: [u64; 2] = [0x108, 0x110];
+pub const NATION_NAME_OFFSET: u64 = 0x20;
+/// Counted from a team: the league it plays in.
+pub const TEAM_COMPETITION_OFFSET: u64 = 0x50;
+pub const COMPETITION_NAME_OFFSET: u64 = 0x40;
+pub const COMPETITION_NATION_OFFSET: u64 = 0x60;
+pub const COMPETITION_ID_OFFSET: u64 = 0x0c;
+
 /// The attendances, from the lowest to the highest.
 pub const CROWD: [&str; 3] = ["crowdMin", "crowdAverage", "crowdMax"];
 /// Values that cannot be above the one after them.
@@ -93,10 +191,6 @@ const ORDERS: [&[&str]; 6] = [
     &["minPitchWidth", "pitchWidth", "maxPitchWidth"],
 ];
 
-pub fn field_named(key: &str) -> Option<&'static Field> {
-    FIELDS.iter().find(|field| field.key == key)
-}
-
 /// Whether the edited values agree with the others. Some clubs come with two
 /// that do not, which only matters when one of them is edited.
 pub fn in_order(edited: impl Fn(&str) -> bool, value: impl Fn(&str) -> Option<i64>) -> bool {
@@ -108,13 +202,16 @@ pub fn in_order(edited: impl Fn(&str) -> bool, value: impl Fn(&str) -> Option<i6
     })
 }
 
-/// A club the editor changed, by the address of its main team.
+/// A club, a national team or a competition the editor changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClubChange {
+    #[serde(default)]
+    pub subject: Subject,
     pub name: String,
+    /// The address of the main team, or of the competition.
     pub team: u64,
     pub id: u32,
-    /// The objects of the club. Loading a career makes new ones.
+    /// The objects it is made of. Loading a career makes new ones.
     pub parts: Vec<u64>,
     pub states: Vec<StateChange>,
 }
@@ -125,14 +222,16 @@ mod tests {
 
     #[test]
     fn has_each_field_once() {
-        for (i, field) in FIELDS.iter().enumerate() {
-            assert!(FIELDS[..i].iter().all(|other| other.key != field.key), "{}", field.key);
+        for subject in [Subject::Club, Subject::Nation, Subject::Competition] {
+            let keys: Vec<_> = subject.fields().map(|field| field.key).collect();
+            let unique: std::collections::BTreeSet<_> = keys.iter().collect();
+            assert_eq!(unique.len(), keys.len(), "{}", subject.name());
         }
     }
 
     #[test]
     fn stores_colours_as_the_game_does() {
-        let red = field_named("background").unwrap();
+        let red = Subject::Club.field_named("background").unwrap();
         assert_eq!(red.read(&[0x2b, 0, 0xe4, 0xff]), Some(0xe4_002b));
         assert_eq!(red.bytes(0x01_0203, &[0, 0, 0, 0xff]), Some(vec![3, 2, 1, 0xff]));
         assert_eq!(red.bytes(0x100_0000, &[0; 4]), None);
@@ -141,7 +240,7 @@ mod tests {
 
     #[test]
     fn switches_one_bit() {
-        let heating = field_named("undersoilHeating").unwrap();
+        let heating = Subject::Club.field_named("undersoilHeating").unwrap();
         assert_eq!((heating.read(&[0x82]), heating.read(&[0x80])), (Some(1), Some(0)));
         assert_eq!(heating.bytes(0, &[0x8a]), Some(vec![0x88]));
         assert_eq!((heating.bytes(1, &[0x88]), heating.bytes(2, &[0x88])), (Some(vec![0x8a]), None));
@@ -149,10 +248,10 @@ mod tests {
 
     #[test]
     fn keeps_what_a_club_earned_since() {
-        let balance = field_named("balance").unwrap();
+        let balance = Subject::Club.field_named("balance").unwrap();
         assert_eq!(balance.read(&(-500i32).to_le_bytes()), Some(-500));
         assert_eq!(balance.undone(100, 900, 950), 150);
-        assert_eq!(field_named("training").unwrap().undone(8, 20, 19), 8);
+        assert_eq!(Subject::Club.field_named("training").unwrap().undone(8, 20, 19), 8);
     }
 
     #[test]

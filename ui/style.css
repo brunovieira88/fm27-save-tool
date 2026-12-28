@@ -262,3 +262,5 @@ h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 .person-add { margin-top: 14px; }
 
 .person-add .transfer-club { margin-top: 8px; }
+
+.subjects { display: flex; gap: 6px; margin: 8px 0; }

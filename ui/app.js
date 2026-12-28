@@ -1523,13 +1523,14 @@ async function loadSquad(club, area) {
   showSquadState(form);
 }
 
-/** A screen for one club at a time, which the user finds by name. */
 /** The name of a club, which says when it is a women's team. */
 function clubLabel(club) {
   return club.female ? `${club.name} (${text.genders.female.toLowerCase()})` : club.name;
 }
 
-function clubScreen({ title, hint, first, reopen, load }) {
+/** A screen for one club at a time, which the user finds by name. Other
+    things with a name and an id can take the place of the clubs. */
+function clubScreen({ title, hint, first, reopen, load, among = destinations, wanted = text.squadClub, above = [] }) {
   // Keeps a new search from replacing the screen, like an open editor does.
   editing = { reopen };
   document.querySelector(".row[aria-current]")?.removeAttribute("aria-current");
@@ -1540,21 +1541,21 @@ function clubScreen({ title, hint, first, reopen, load }) {
   input.type = "search";
   input.autocomplete = "off";
   input.spellcheck = false;
-  input.placeholder = text.squadClub;
-  input.setAttribute("aria-label", text.squadClub);
+  input.placeholder = wanted;
+  input.setAttribute("aria-label", wanted);
   input.setAttribute("list", list.id);
   const area = make("div");
   let shown = null;
   const choose = () => {
-    const names = clubSuggestions(destinations.map((club) => club.name), input.value);
+    const names = clubSuggestions(among.map((club) => club.name), input.value);
     list.replaceChildren(
       ...names.map((name) => {
-        const named = destinations.filter((club) => club.name === name);
+        const named = among.filter((club) => club.name === name);
         return new Option(named.every((club) => club.female) ? clubLabel(named[0]) : "", name);
       }),
     );
     const typed = plainText(input.value.trim());
-    const matches = destinations.filter((club) => plainText(club.name) === typed);
+    const matches = among.filter((club) => plainText(club.name) === typed);
     const club = matches.find((match) => match.female === (gender === "female")) ?? matches[0];
     if (!club || club === shown) return;
     shown = club;
@@ -1564,7 +1565,7 @@ function clubScreen({ title, hint, first, reopen, load }) {
     });
   };
   input.addEventListener("input", choose);
-  el("detail").replaceChildren(make("h1", title), make("p", hint, "meta"), input, list, area);
+  el("detail").replaceChildren(make("h1", title), ...above, make("p", hint, "meta"), input, list, area);
   el("detail").scrollTop = 0;
   input.value = first ?? "";
   choose();
@@ -2077,7 +2078,7 @@ async function start() {
   el("staff").textContent = words.staff;
   el("staff").addEventListener("click", openStaff);
   el("club").textContent = clubWords.open;
-  el("club").addEventListener("click", openClub);
+  el("club").addEventListener("click", () => openClub().catch(fail));
   el("undo-all").addEventListener("click", () => restore(null).catch(fail));
   showLive();
   checkLive().catch(() => {});

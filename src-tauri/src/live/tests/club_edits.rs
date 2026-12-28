@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::roster_edits::{game_with_roster, World, TEAM_ID};
 use super::*;
-use crate::club;
+use crate::club::{self, Subject};
 use crate::live::club::{club_with, edit_with, ClubEdit, ClubView};
 use crate::live::people::Step;
 
@@ -15,7 +15,7 @@ const STADIUM: u64 = FINANCES + 0xc00;
 
 fn at(key: &str) -> u64 {
     use crate::person::Base;
-    let field = club::field_named(key).unwrap();
+    let field = Subject::Club.field_named(key).unwrap();
     field.address(match field.base {
         Base::Team => OLD_TEAM,
         Base::Facilities => FACILITIES,
@@ -58,13 +58,13 @@ fn person(player: u64) -> u64 {
 }
 
 fn view(world: &mut World) -> ClubView {
-    club_with(&mut world.client, &world.session, TEAM_ID, &[]).unwrap()
+    club_with(&mut world.client, &world.session, Subject::Club, TEAM_ID, &[]).unwrap()
 }
 
 fn edit_of(fields: &[(&str, i64, i64)]) -> ClubEdit {
     let step = |&(key, before, after): &(&str, i64, i64)| (key.to_string(), Step { before, after });
     let fields: BTreeMap<_, _> = fields.iter().map(step).collect();
-    ClubEdit { team: TEAM_ID, name: "Club".into(), fields, captains: None }
+    ClubEdit { subject: Subject::Club, team: TEAM_ID, name: "Club".into(), fields, captains: None }
 }
 
 fn apply(world: &mut World, edit: &ClubEdit) -> Result<(), LiveError> {

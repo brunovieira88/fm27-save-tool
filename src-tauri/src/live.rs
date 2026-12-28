@@ -1775,7 +1775,7 @@ fn changes_with(client: &mut Client, session: &LiveSession) -> Vec<LiveChange> {
         })
     });
     let clubs = session.current_clubs(client, &pid).into_iter().map(|change| LiveChange {
-        key: format!("club|{}", change.id),
+        key: format!("{}|{}", change.subject.name(), change.id),
         name: change.name,
         address: format!("{:x}", change.team),
         uid: None,
@@ -1933,6 +1933,7 @@ fn restore_changes(
 #[cfg(test)]
 mod tests {
     mod club_edits;
+    mod world_edits;
     mod freezes;
     mod people_edits;
     mod roster_edits;
@@ -2356,7 +2357,7 @@ mod tests {
     const TODAY: contract::Date = contract::Date { year: 2027, day: 200 };
     /// A small world after the two players: contracts, teams, clubs and lists.
     const WORLD: u64 = SECOND_PLAYER + OBJECT_LEN;
-    const WORLD_LEN: usize = 0x8000;
+    const WORLD_LEN: usize = 0xc000;
     const OWN_CONTRACT: u64 = WORLD + 0x100;
     const YOUTH_CONTRACT: u64 = WORLD + 0x200;
     const AGREEMENTS: u64 = WORLD + 0x600;
