@@ -147,7 +147,7 @@ fn uid_at(client: &mut Client, person: u64) -> Option<u32> {
     (ids[..4] == ids[4..] && uid != 0).then_some(uid)
 }
 
-fn is_class(client: &mut Client, object: u64, class: &str) -> bool {
+pub(super) fn is_class(client: &mut Client, object: u64, class: &str) -> bool {
     object != 0 && class_name(client, object).is_ok_and(|name| name.contains(class))
 }
 

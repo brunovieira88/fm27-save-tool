@@ -167,6 +167,31 @@ Só no Windows. `P` são as ratings de posição. A pessoa (`B`) começa em P+31
 - Transferências já combinadas para o futuro: não havia nenhuma nesta carreira para confirmar, e ficaram de fora.
 - Alguns ecrãs do jogo só mostram os valores novos depois de o tempo avançar: idade, internacionalizações, reputação e empréstimo.
 
+## Clubes, seleções e competições em memória
+
+Confirmado no código de edição do próprio jogo e nos ecrãs dele. `TEAM` é a equipa principal.
+
+| Onde | Campo |
+|---|---|
+| `TEAM`+0xa8 | `i16` reputação, até 10000 |
+| `TEAM`+136, +144 | capitão e subcapitão |
+| `TEAM`+0x50 | liga (`COMP`) |
+| `TEAM`+0x78 | estádio, que pode ser de vários clubes |
+| `CLUB`+0xb0 | assistências: média +0x68, mínima +0x6c, máxima +0x70; cores +0xa0 e +0xa8 (B, G, R, A); recordes de sempre +0x50 e desta época +0x58 |
+| `CLUB`+0x100 | instalações: treino +0x120, moral +0x121, formação +0x12b a +0x12d |
+| `CLUB`+0x150 | finanças: saldo +0x0c, benfeitor +0x34, orçamentos +0x7c4 e +0x808 (estes só nas ligas ativas), empresariais +0x8ad |
+| `CLUB`+0xd8 | `NATION` |
+| Estádio | nome +0x40, cor +0x78, lotações +0x7c a +0x8c, relvado em décimas de metro +0x98 a +0xa6, condição +0xa8, piso +0xad, estado +0xaf, ambiente +0xb0, interruptores +0xba (bits 0, 1 e 6) |
+| `NATION` | nome +0x20, contagem dos anos +0x1eb, desenvolvimento +0x1ec, anos para a nacionalidade +0x1ed, economia +0x1f0, seleções +0x108 (homens) e +0x110 (mulheres) |
+| `NATIONAL_TEAM_CONTAINER` | mesmas equipas e assistências de um clube, sem finanças nem instalações; filiação +0x864, formação +0x86c, importância +0x87d, membro da FIFA +0x87f, poder financeiro +0x883, paciência +0x885, treinador estrangeiro +0x886, estilo de jogo +0x889 a +0x895 |
+| `COMP` | id +0x0c, nome +0x40, país +0x60, época +0xb0, árbitros adicionais +0xfb, só sentados +0xfc, cores +0x130 e +0x134, relvado mínimo +0x164 e +0x166, reputação +0x188 (até 200), números fixos +0x1a9 bit 0 |
+
+- **Recordes:** o bloco começa 8 bytes depois do início e tem registos seguidos. Cada um tem a classe, um byte que diz se é de antes da carreira, o número do recorde em +9 e o valor num lugar que depende do número (`records.rs`). O tamanho também depende do número. As competições chegam lá por `COMP`+0xb0, +0x378 e +0x1248, só quando estão a ser jogadas. Validado em 336 clubes, 418 seleções e 48 ligas.
+- Um recorde que ninguém tem guarda −1 ou o valor máximo do tipo.
+- As idades (mais novo e mais velho) vêm de duas datas e não são um valor. Os números 47, 57 e 62 a 67 não aparecem no jogo.
+- As seleções que o jogo não segue de perto têm jogadores inventados (`VIRTUAL_PLAYER`).
+- O jogo guarda as páginas já abertas: os recordes só mudam no ecrã depois de o tempo avançar.
+
 ## Capacidade recomendada
 
 O jogo calcula-a por posição, com pesos por atributo. A app ajusta um modelo por grupo de posições aos jogadores do save, com custo extra acima de 16 e número de posições naturais. Erro médio de 1,8 pontos em jogadores fora do treino.

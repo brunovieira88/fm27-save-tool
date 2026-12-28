@@ -6,6 +6,7 @@ mod contract;
 mod live;
 mod nations;
 mod person;
+mod records;
 mod squad;
 mod transfer;
 mod undo;
@@ -22,7 +23,8 @@ use fm_save::{
     GameDate, Gender, MaskState, Player, SaveError, ATTRIBUTE_COUNT, POSITION_COUNT, STAT_CURRENT_ABILITY,
     STAT_WAGE,
 };
-use live::club::{ClubEdit, ClubView};
+use club::Subject;
+use live::club::{ClubEdit, ClubView, Listed};
 use live::freeze::{self, FreezeEdit, FrozenPlayer};
 use live::people::{PersonEdit, PersonRef, PersonView, StaffMember};
 use live::roster::{RosterEdit, RosterGroup, RosterPlayer};
@@ -821,7 +823,26 @@ async fn live_staff_swap(
 }
 
 #[tauri::command]
+async fn live_subjects(
+    subject: Subject,
+    store: State<'_, PlayerStore>,
+    session: State<'_, Arc<LiveSession>>,
+) -> Result<Vec<Listed>, ApiError> {
+    let candidates = learning_blocks(&store);
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        if !cfg!(windows) {
+            return Err(LiveError::NotConnected.into());
+        }
+        live::club::list(&session, subject, &candidates).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
 async fn live_club(
+    subject: Subject,
     team: u32,
     store: State<'_, PlayerStore>,
     session: State<'_, Arc<LiveSession>>,
@@ -832,7 +853,7 @@ async fn live_club(
         if !cfg!(windows) {
             return Err(LiveError::NotConnected.into());
         }
-        live::club::club(&session, team, &candidates).map_err(ApiError::from)
+        live::club::club(&session, subject, team, &candidates).map_err(ApiError::from)
     })
     .await
     .map_err(|_| internal_error())?
@@ -1035,6 +1056,7 @@ fn main() {
             live_person_apply,
             live_staff,
             live_staff_swap,
+            live_subjects,
             live_club,
             live_club_apply,
             live_frozen,
