@@ -1,6 +1,33 @@
+<div align="center">
+
+<img src="src-tauri/app-icon.svg" alt="FM27 Save Tool icon" width="112" height="112">
+
 # FM27 Save Tool
 
-A desktop editor for Football Manager 27. It shows hidden player attributes, searches every player in your save, and edits your career while the game is open.
+**A desktop editor for Football Manager 27. It shows hidden player attributes, searches every player in your save, and edits your career while the game is open.**
+
+<p>
+  <a href="https://github.com/brunovieira88/fm27-save-tool/releases/latest">
+    <img src="https://img.shields.io/badge/DOWNLOAD-Windows%20installer-248A3D?style=for-the-badge&labelColor=1D1D1F" alt="Download the Windows installer" height="32">
+  </a>
+</p>
+
+[![Version](https://img.shields.io/github/v/release/brunovieira88/fm27-save-tool?label=version&color=248A3D)](https://github.com/brunovieira88/fm27-save-tool/releases)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-1D1D1F)](#what-it-does)
+[![Backend](https://img.shields.io/badge/backend-Rust-B7410E?logo=rust&logoColor=white)](src-tauri)
+[![App](https://img.shields.io/badge/app-Tauri%202-24C8DB?logo=tauri&logoColor=white)](src-tauri)
+[![Interface](https://img.shields.io/badge/interface-JavaScript-F7DF1E?logo=javascript&logoColor=F7DF1E)](ui)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+[What it does](#what-it-does) ·
+[Install](#install) ·
+[Use](#use) ·
+[Limits](#limits) ·
+[License](#license)
+
+</div>
+
+---
 
 The app is in Portuguese and English.
 
@@ -64,27 +91,6 @@ Some screens in the game only show new values after you advance a day.
 - Editing writes to the game's memory. A game update can stop it from working until the app is updated.
 - Records change only their value, not who holds them or the date.
 - A few values are saved by the game but not shown on any screen we found, so their effect is not confirmed: extra officials, seated only, minimum pitch size, national playing style, and country and federation values.
-
-## Development
-
-You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 22.
-
-```sh
-npm install
-npm run dev                          # run the app
-cargo test --workspace               # run the tests
-npx tauri build --bundles nsis       # build the Windows installer
-```
-
-On macOS, run `cargo build --release -p fm_live` first.
-
-| Folder | Contents |
-|---|---|
-| `crates/fm_save` | Reads save files and makes the visible copy |
-| `crates/fm_live` | Reads and writes the game's memory |
-| `src-tauri` | The app, and the logic behind each edit |
-| `ui` | The interface, in plain HTML, CSS and JavaScript |
-| `reference` | Notes on the save format and memory layout, in Portuguese |
 
 ## License
 
