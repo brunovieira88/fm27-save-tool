@@ -39,8 +39,9 @@ const TOTALS_DATE_OFFSET: u64 = 0x1c;
 const NO_DATE: [u8; 4] = [1, 0, 0x6c, 7];
 /// The contract itself, then the loan and the B team contract.
 const NUMBERED_AGREEMENTS: u64 = 2;
-/// Lists from other clubs to trade with. Each registration needs one at most.
-const MAX_DONORS: usize = 8;
+/// How many times to look for lists to trade with before giving up. What is
+/// found the first time is nearly always enough.
+const DONOR_ROUNDS: usize = 5;
 
 /// One player of the club, as read just now.
 #[derive(Debug, Clone)]
@@ -349,7 +350,7 @@ fn plan_writes(
     client: &mut Client,
     plan: &Plan,
     donors: &[u64],
-) -> Result<Result<Vec<Write>, Need>, LiveError> {
+) -> Result<Result<Vec<Write>, Vec<Need>>, LiveError> {
     let mut writes = Vec::new();
     for &(address, from, to) in &plan.numbers {
         writes.push(Write::new(address, &[from], &[to]));
@@ -367,16 +368,15 @@ fn plan_writes(
     let owners: HashMap<u64, u64> =
         players.iter().copied().zip(lists.iter().map(|list| list.address)).collect();
     let mut lists = Lists::new(lists).ok_or(LiveError::Changed)?;
-    // Whatever makes a list shorter comes first, and leaves room for the rest.
-    let mut registrations: Vec<_> = plan.registrations.iter().collect();
-    registrations.sort_by_key(|(_, change)| change.applied.len() >= change.original.len());
-    for (player, change) in registrations {
+    for (player, change) in &plan.registrations {
         let list = *owners.get(player).ok_or(LiveError::Changed)?;
-        let replaced =
-            lists.replace(list, change.team, change.group, &change.original, &change.applied);
-        if let Err(need) = replaced.ok_or(LiveError::Changed)? {
-            return Ok(Err(need));
-        }
+        lists
+            .replace(list, change.team, change.group, &change.original, &change.applied)
+            .ok_or(LiveError::Changed)?;
+    }
+    let needs = lists.make_room();
+    if !needs.is_empty() {
+        return Ok(Err(needs));
     }
     writes.extend(lists.writes());
     if let Some(team) = plan.domestic {
@@ -409,43 +409,8 @@ fn totals_write(client: &mut Client, team: u64) -> Result<Option<Write>, LiveErr
     Ok(None)
 }
 
-/// A player with room to spare: first at the same club, then anywhere.
-fn find_donor(
-    client: &mut Client,
-    session: &LiveSession,
-    pid: &str,
-    marker: &[u8],
-    club: &[u64],
-    need: Need,
-    exclude: &HashSet<u64>,
-) -> Result<u64, LiveError> {
-    let fits = |client: &mut Client, player: u64| {
-        !exclude.contains(&player)
-            && has_marker(client, player, marker)
-            && status_header(client, player).is_ok_and(|list| squad::can_trade(&list, need))
-            && read_statuses(client, player).is_ok_and(|list| list.entries().is_some())
-    };
-    if let Some(&player) = club.iter().find(|&&player| fits(client, player)) {
-        return Ok(player);
-    }
-    let vtable = team_vtable(client, session, pid)?;
-    for address in all_teams(client, session, pid, false)? {
-        let Ok(team) = read_team(client, address, &vtable) else {
-            continue;
-        };
-        for start in team.players() {
-            let player = start + transfer::PLAYER_START_OFFSET;
-            let plays_here = read_u64(client, player - transfer::PLAYER_TEAM_OFFSET)
-                .is_ok_and(|team| team == address);
-            if plays_here && fits(client, player) {
-                return Ok(player);
-            }
-        }
-    }
-    Err(LiveError::NoRoom)
-}
-
-/// Players whose lists must trade places with full ones.
+/// Players whose lists must trade places with full ones: first at the same
+/// club, then anywhere.
 fn find_donors(
     client: &mut Client,
     session: &LiveSession,
@@ -456,15 +421,64 @@ fn find_donors(
 ) -> Result<Vec<u64>, LiveError> {
     let mut exclude: HashSet<u64> = plan.registrations.iter().map(|(player, _)| *player).collect();
     let mut donors = Vec::new();
-    while let Err(need) = plan_writes(client, plan, &donors)? {
-        if donors.len() == MAX_DONORS {
+    for _ in 0..DONOR_ROUNDS {
+        let Err(mut needs) = plan_writes(client, plan, &donors)? else {
+            return Ok(donors);
+        };
+        for &player in club {
+            take_donor(client, marker, player, &mut needs, &mut exclude, &mut donors);
+        }
+        if needs.is_empty() {
+            continue;
+        }
+        let vtable = team_vtable(client, session, pid)?;
+        for address in all_teams(client, session, pid, false)? {
+            let Ok(team) = read_team(client, address, &vtable) else {
+                continue;
+            };
+            for start in team.players() {
+                let player = start + transfer::PLAYER_START_OFFSET;
+                let plays_here = read_u64(client, player - transfer::PLAYER_TEAM_OFFSET)
+                    .is_ok_and(|team| team == address);
+                if plays_here {
+                    take_donor(client, marker, player, &mut needs, &mut exclude, &mut donors);
+                }
+            }
+            if needs.is_empty() {
+                break;
+            }
+        }
+        if !needs.is_empty() {
             return Err(LiveError::NoRoom);
         }
-        let donor = find_donor(client, session, pid, marker, club, need, &exclude)?;
-        exclude.insert(donor);
-        donors.push(donor);
     }
-    Ok(donors)
+    Err(LiveError::NoRoom)
+}
+
+/// Takes the player as a donor when that meets one of the needs.
+fn take_donor(
+    client: &mut Client,
+    marker: &[u8],
+    player: u64,
+    needs: &mut Vec<Need>,
+    exclude: &mut HashSet<u64>,
+    donors: &mut Vec<u64>,
+) {
+    if needs.is_empty() || exclude.contains(&player) || !has_marker(client, player, marker) {
+        return;
+    }
+    let Ok(header) = status_header(client, player) else {
+        return;
+    };
+    let met = needs.iter().position(|&need| squad::can_trade(&header, need));
+    let Some(met) = met else {
+        return;
+    };
+    if read_statuses(client, player).is_ok_and(|list| list.entries().is_some()) {
+        needs.swap_remove(met);
+        exclude.insert(player);
+        donors.push(player);
+    }
 }
 
 /// Finds the room first, while the game runs, and then stops it, reads
